@@ -12,7 +12,7 @@ npm test
 npm start
 ```
 
-Open [Pruze on this computer](http://127.0.0.1:4173). The library starts empty. Choose **Import OPML** to add subscriptions or use the mobile app to follow a feed. Import merges memberships and starts fetching feeds. Only import sources you trust. The server can reach addresses on its network. Reading articles can also load images from publishers.
+Open [Pruze on this computer](http://127.0.0.1:4173). The library starts empty. Choose **Import OPML** to add subscriptions or use the mobile app to follow a feed. Import merges memberships and starts fetching feeds. Only import sources you trust. By default, feed discovery, refresh and full-text extraction block loopback and private network addresses (set `PRUZE_ALLOW_PRIVATE_FEEDS=1` only if you intentionally subscribe to local-network feeds). Reading articles can also load images from publishers.
 
 **Export OPML** saves subscriptions and folders. It excludes article content, notes and reading state. For a full backup, stop the server and copy its database to a private location outside this repository.
 
@@ -27,6 +27,7 @@ Set environment variables in the launching process. No configuration file or acc
 | PRUZE_DB | data/pruze.db | Private SQLite path |
 | PRUZE_TOKEN | unset | Shared access token, required beyond loopback |
 | PRUZE_IMPORT | unset | OPML path read at startup only when the subscription list is empty |
+| PRUZE_ALLOW_PRIVATE_FEEDS | unset | Set to `1` to allow feed discovery and refresh to contact loopback or private network addresses |
 | REFRESH_MINUTES | 30 | Background interval in minutes. Zero disables scheduled refresh. Opening the web reader or importing can still fetch feeds. |
 
 For a disposable example, run `PRUZE_DB=:memory: PRUZE_IMPORT=fixtures/library.xml REFRESH_MINUTES=0 npm start`. The two synthetic feeds use reserved domains and will never supply articles. Stop the process to discard this library. Tests supply article content locally.

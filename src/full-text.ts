@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { get as httpGet, type IncomingMessage } from "node:http";
 import { get as httpsGet } from "node:https";
 import { Worker } from "node:worker_threads";
-import ipaddr from "ipaddr.js";
+import { isPublicIp } from "./outbound.js";
 
 export class ExtractionError extends Error {
   constructor(readonly code: "unsafe_url" | "redirect_limit" | "too_large" | "non_html" |
@@ -33,12 +33,9 @@ export async function download(link: string, signal: AbortSignal, send = request
     }
     const addresses = await resolve(url.hostname.replace(/^\[|\]$/g, ""));
     signal.throwIfAborted();
-    if (!addresses.length || addresses.some(({ address }) => {
-      const ip = ipaddr.parse(address);
-      // Azure WireServer is host-local despite its globally numbered address.
-      if (ip.toString() === "168.63.129.16") return true;
-      return ip.range() !== "unicast" || (ip.kind() === "ipv6" && (ip.toByteArray()[0] >> 5) !== 1);
-    })) throw new ExtractionError("unsafe_url");
+    if (!addresses.length || addresses.some(({ address }) => !isPublicIp(address))) {
+      throw new ExtractionError("unsafe_url");
+    }
 
     const response = await send(url, addresses[0].address, signal);
     try {
