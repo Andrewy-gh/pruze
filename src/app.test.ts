@@ -26,7 +26,13 @@ test("a new web library offers OPML import and export", async (t) => {
     }
     return Response.json({ articles: [], errors: [] });
   };
-  await import("./app.js");
+  const { safeWebUrl } = await import("./app.js");
+  assert.equal(safeWebUrl("https://example.com/post?a=1"), "https://example.com/post?a=1");
+  assert.equal(safeWebUrl("http://example.com/img.png"), "http://example.com/img.png");
+  assert.equal(safeWebUrl("javascript:alert(1)"), null);
+  assert.equal(safeWebUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(safeWebUrl("/relative/path"), null);
+  assert.equal(safeWebUrl(""), null);
   await new Promise(done => setImmediate(done));
   assert.match(document.querySelector("#articlePanel")!.textContent, /Import an OPML/);
   assert.ok(document.querySelector('a[download][href="/api/opml"]'));

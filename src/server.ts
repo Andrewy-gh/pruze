@@ -11,6 +11,7 @@ const host = process.env.HOST || "127.0.0.1";
 const token = process.env.PRUZE_TOKEN || undefined;
 const databasePath = process.env.PRUZE_DB || join(root, "data", "pruze.db");
 const refreshMinutes = Number(process.env.REFRESH_MINUTES || 30);
+const allowPrivateNetworks = process.env.PRUZE_ALLOW_PRIVATE_FEEDS === "1";
 
 if (!["127.0.0.1", "::1", "localhost"].includes(host) && !token) {
   console.error(
@@ -28,7 +29,7 @@ if (importPath && !store.subscriptions().length) {
   console.log(`Imported ${added} subscriptions`);
 }
 
-const refresher = new Refresher(store);
+const refresher = new Refresher(store, { allowPrivateNetworks });
 if (refreshMinutes > 0) {
   refresher.refreshInBackground();
   setInterval(() => refresher.refreshInBackground(), refreshMinutes * 60_000);
@@ -42,6 +43,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-createAppServer({ store, refresher, root, token }).listen(port, host, () => {
+createAppServer({ store, refresher, root, token, allowPrivateNetworks }).listen(port, host, () => {
   console.log(`Pruze running at http://${host}:${port}`);
 });

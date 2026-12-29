@@ -1,11 +1,21 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { advertisedFeeds, describeFeed, feedAddress, isFeed, normalizeArticles } from "./feed-model.js";
+import { pinnedFetch, UnsafeUrlError } from "./outbound.js";
 import type { Store } from "./store.js";
 import type { StoredSubscription } from "./types.js";
 
 const timeoutMs = 12_000;
 /** A refresh request skips feeds that were fetched more recently than this. */
 const freshForMs = 5 * 60_000;
+/** Upper bound on a single downloaded feed or discovery document. */
+export const maxFeedBytes = 5 * 1024 * 1024;
+
+class ResponseTooLargeError extends Error {
+  constructor() {
+    super("The feed response is too large.");
+    this.name = "ResponseTooLargeError";
+  }
+}
 
 /** A feed found directly or advertised by a web page. */
 export interface FeedCandidate {
@@ -17,20 +27,34 @@ export interface FeedCandidate {
 function webUrl(value: string): URL {
   const url = new URL(value);
   if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("Only HTTP and HTTPS addresses are supported.");
+    throw new UnsafeUrlError("Only HTTP and HTTPS addresses are supported.");
+  }
+  if (url.username || url.password) {
+    throw new UnsafeUrlError("Feed addresses cannot contain credentials.");
   }
   return url;
 }
 
-function request(url: URL, headers: Record<string, string>, signal: AbortSignal, send = fetch): Promise<Response> {
-  return send(url, {
-    headers: {
-      accept:
-        "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.8, */*;q=0.5",
-      "user-agent": "Pruze/1.0",
-      ...headers
-    },
-    signal
+const defaultHeaders = {
+  accept:
+    "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.8, */*;q=0.5",
+  "user-agent": "Pruze/1.0"
+};
+
+function request(
+  url: URL,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  options: { allowPrivateNetworks?: boolean; fetch?: typeof fetch } = {}
+): Promise<Response> {
+  const merged = { ...defaultHeaders, ...headers };
+  if (options.fetch) {
+    return options.fetch(url, { headers: merged, signal });
+  }
+  return pinnedFetch(url, {
+    headers: merged,
+    signal,
+    allowPrivateNetworks: options.allowPrivateNetworks
   });
 }
 
@@ -42,9 +66,37 @@ function requestError(error: unknown, signal: AbortSignal): string {
   return error instanceof Error ? error.message : "The feed could not be loaded.";
 }
 
-/** Decodes with the charset from the HTTP header or XML declaration, not always UTF-8. */
-async function readText(response: Response): Promise<string> {
-  const bytes = new Uint8Array(await response.arrayBuffer());
+/** Reads a response body up to `maxBytes` and decodes with its declared charset. */
+async function readText(response: Response, maxBytes = maxFeedBytes): Promise<string> {
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new ResponseTooLargeError();
+  }
+  let bytes: Uint8Array;
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new ResponseTooLargeError();
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    bytes = Buffer.concat(chunks, size);
+  } else {
+    bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new ResponseTooLargeError();
+  }
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 200));
   const charset =
     response.headers.get("content-type")?.match(/charset=["']?([\w-]+)/i)?.[1] ||
@@ -57,30 +109,36 @@ async function readText(response: Response): Promise<string> {
   }
 }
 
+export interface DiscoverOptions {
+  allowPrivateNetworks?: boolean;
+  fetch?: typeof fetch;
+  maxBytes?: number;
+}
+
 /** `url` is where the page was found after any redirects. */
-async function fetchPage(address: string): Promise<{ text: string; url: string }> {
+async function fetchPage(address: string, options: DiscoverOptions = {}): Promise<{ text: string; url: string }> {
   const signal = AbortSignal.timeout(timeoutMs);
   try {
-    const response = await request(webUrl(address), {}, signal);
+    const response = await request(webUrl(address), {}, signal, options);
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       throw new Error(`The site answered with HTTP ${response.status}.`);
     }
-    return { text: await readText(response), url: response.url || address };
+    return { text: await readText(response, options.maxBytes), url: response.url || address };
   } catch (error) {
     throw new Error(requestError(error, signal));
   }
 }
 
 /** Finds feeds at an address that may be a feed or an ordinary web page. */
-export async function discoverFeeds(input: string): Promise<FeedCandidate[]> {
+export async function discoverFeeds(input: string, options: DiscoverOptions = {}): Promise<FeedCandidate[]> {
   // Reddit names its feeds predictably but does not advertise them to every client.
   const subreddit = input.trim().match(/^(?:(?:https?:\/\/)?(?:www\.)?reddit\.com)?\/?r\/(\w+)\/?$/i)?.[1];
   const trimmed = subreddit ? `https://www.reddit.com/r/${subreddit}/.rss` : input.trim();
   const address = feedAddress(
     /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
   );
-  const { text, url: page } = await fetchPage(address);
+  const { text, url: page } = await fetchPage(address, options);
   const candidate = (xmlUrl: string, xml: string): FeedCandidate => {
     const { title, htmlUrl } = describeFeed(xml);
     return {
@@ -95,7 +153,7 @@ export async function discoverFeeds(input: string): Promise<FeedCandidate[]> {
     const results = await Promise.all(
       urls.map(async (url) => {
         try {
-          const { text: xml } = await fetchPage(url);
+          const { text: xml } = await fetchPage(url, options);
           return isFeed(xml) ? candidate(url, xml) : null;
         } catch {
           return null;
@@ -119,10 +177,12 @@ type RefreshOptions = {
   timeoutMs: number;
   retryBaseMs: number;
   retryCapMs: number;
+  maxBytes: number;
+  allowPrivateNetworks: boolean;
   delay: (ms: number) => Promise<void>;
   random: () => number;
   now: () => number;
-  fetch: typeof fetch;
+  fetch?: typeof fetch;
 };
 
 type FeedAttempt =
@@ -154,10 +214,11 @@ export class Refresher {
       timeoutMs,
       retryBaseMs: 500,
       retryCapMs: 10_000,
+      maxBytes: maxFeedBytes,
+      allowPrivateNetworks: false,
       delay: sleep,
       random: Math.random,
       now: Date.now,
-      fetch,
       ...options
     };
   }
@@ -245,7 +306,10 @@ export class Refresher {
   private async fetchFeed(url: URL, headers: Record<string, string>): Promise<FeedAttempt> {
     const signal = AbortSignal.timeout(this.options.timeoutMs);
     try {
-      const response = await request(url, headers, signal, this.options.fetch);
+      const response = await request(url, headers, signal, {
+        allowPrivateNetworks: this.options.allowPrivateNetworks,
+        fetch: this.options.fetch
+      });
       if (response.status === 304) return { kind: "notModified" };
       if (!response.ok) {
         const { status } = response;
@@ -256,7 +320,7 @@ export class Refresher {
         }
         return { kind: "failure", error, retry: false };
       }
-      const xml = await readText(response);
+      const xml = await readText(response, this.options.maxBytes);
       if (!isFeed(xml)) return { kind: "failure", error: "This address no longer returns a feed.", retry: false };
       return {
         kind: "feed",
@@ -265,6 +329,9 @@ export class Refresher {
         lastModified: response.headers.get("last-modified") ?? ""
       };
     } catch (error) {
+      if (error instanceof UnsafeUrlError || error instanceof ResponseTooLargeError) {
+        return { kind: "failure", error: error.message, retry: false };
+      }
       return { kind: "failure", error: requestError(error, signal), retry: true, retryAfter: null };
     }
   }

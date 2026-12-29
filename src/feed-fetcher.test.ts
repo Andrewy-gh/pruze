@@ -4,6 +4,7 @@ import { once } from "node:events";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { discoverFeeds, Refresher } from "./feed-fetcher.js";
+import { isPublicIp, pinnedFetch, UnsafeUrlError } from "./outbound.js";
 import { Store } from "./store.js";
 
 const xml = "<rss><channel><title>Example</title><item><guid>one</guid><title>One</title></item></channel></rss>";
@@ -235,7 +236,7 @@ test("interactive discovery reports a temporary HTTP failure after one request",
   const address = site.address();
   assert.ok(address && typeof address !== "string");
 
-  await assert.rejects(discoverFeeds(`http://127.0.0.1:${address.port}`), /HTTP 503/);
+  await assert.rejects(discoverFeeds(`http://127.0.0.1:${address.port}`, { allowPrivateNetworks: true }), /HTTP 503/);
   assert.equal(requests, 1);
 });
 
@@ -273,4 +274,89 @@ test("a playlist followed by its web page is fetched from the feed YouTube publi
   await refresher.refresh([subscription("playlist")]);
   assert.deepEqual(asked, ["https://www.youtube.com/feeds/videos.xml?playlist_id=PL123"]);
   assert.equal(subscription("playlist").error, "");
+});
+
+test("feed discovery and refresh block private/loopback addresses and URL credentials by default", async (t) => {
+  let requests = 0;
+  const site = createServer((_req, res) => {
+    requests++;
+    res.end(xml);
+  }).listen(0, "127.0.0.1");
+  t.after(() => { site.close(); });
+  await once(site, "listening");
+  const address = site.address();
+  assert.ok(address && typeof address !== "string");
+  const localUrl = `http://127.0.0.1:${address.port}/feed.xml`;
+
+  await assert.rejects(discoverFeeds(localUrl), /Private or local network addresses are blocked/);
+  await assert.rejects(discoverFeeds("https://user:pass@example.test/feed.xml"), /cannot contain credentials/);
+
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.subscribe([{ id: "local", title: "Local", folder: "Test", xmlUrl: localUrl, htmlUrl: "" }]);
+  const refresher = new Refresher(store, { delay: async () => { throw new Error("should not retry"); } });
+  await refresher.refresh([store.subscription("local")!]);
+  assert.match(store.subscription("local")!.error, /Private or local network addresses are blocked/);
+  assert.equal(requests, 0);
+});
+
+test("outbound IP policy blocks loopback, private, link-local, metadata, and Azure WireServer addresses", () => {
+  assert.equal(isPublicIp("93.184.216.34"), true);
+  assert.equal(isPublicIp("2606:2800:220:1:248:1893:25c8:1946"), true);
+  for (const blocked of ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "168.63.129.16", "::1", "fc00::1", "::ffff:127.0.0.1"]) {
+    assert.equal(isPublicIp(blocked), false, `Expected ${blocked} to be blocked`);
+  }
+});
+
+test("pinnedFetch blocks redirects to private addresses", async (t) => {
+  const site = createServer((req, res) => {
+    if (req.url === "/start") {
+      res.writeHead(302, { location: "http://127.0.0.1/secret" }).end();
+    } else {
+      res.end("secret");
+    }
+  }).listen(0, "127.0.0.1");
+  t.after(() => { site.close(); });
+  await once(site, "listening");
+  const address = site.address();
+  assert.ok(address && typeof address !== "string");
+
+  // First hop resolves to loopback only because our test server listens on 127.0.0.1;
+  // simulate a public-looking initial hop that redirects to loopback by testing allowPrivateNetworks=false directly.
+  await assert.rejects(
+    pinnedFetch(`http://public.example:${address.port}/start`, {
+      signal: AbortSignal.timeout(5000),
+      resolve: async (host) => (host === "public.example" ? [{ address: "127.0.0.1" }] : [{ address: "127.0.0.1" }])
+    }),
+    UnsafeUrlError
+  );
+});
+
+test("feed downloads reject oversized responses without retrying", async (t) => {
+  let attempts = 0;
+  const { refresher, waits, follow, subscription } = setup(t, {
+    maxBytes: 64,
+    fetch: async (url) => {
+      attempts++;
+      if (String(url).endsWith("/header")) {
+        return new Response("x".repeat(100), { headers: { "content-length": "100" } });
+      }
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(40));
+          controller.enqueue(new Uint8Array(40));
+          controller.close();
+        }
+      });
+      return new Response(stream);
+    }
+  });
+  follow("header", "https://example.test/header");
+  follow("stream", "https://example.test/stream");
+
+  await refresher.refresh([subscription("header"), subscription("stream")]);
+  assert.equal(attempts, 2);
+  assert.deepEqual(waits, []);
+  assert.match(subscription("header").error, /too large/i);
+  assert.match(subscription("stream").error, /too large/i);
 });

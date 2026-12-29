@@ -223,14 +223,15 @@ function renderArticles(): void {
   }
 
   elements.articleList.innerHTML = articles
-    .map(
-      (article) => `
+    .map((article) => {
+      const image = safeWebUrl(article.image);
+      return `
         <button class="article-card ${state.activeArticle === article.id ? "active" : ""} ${article.isRead ? "read" : ""} ${article.isBackfill ? "backfill" : ""}"
           type="button" data-article="${escapeAttr(article.id)}">
           <span class="thumb">
             ${
-              article.image
-                ? `<img src="${escapeAttr(article.image)}" alt="" loading="lazy" />`
+              image
+                ? `<img src="${escapeAttr(image)}" alt="" loading="lazy" />`
                 : escapeHtml(initials(article.feedTitle))
             }
           </span>
@@ -243,8 +244,8 @@ function renderArticles(): void {
             <p>${escapeHtml(article.summary)}</p>
           </span>
         </button>
-      `
-    )
+      `;
+    })
     .join("");
 }
 
@@ -276,8 +277,10 @@ function renderDetail(): void {
   }
 
   const saved = article.isSaved;
+  const image = safeWebUrl(article.image);
+  const link = safeWebUrl(article.link);
   elements.articlePanel.innerHTML = `
-    ${article.image ? `<img class="hero-image" src="${escapeAttr(article.image)}" alt="" />` : ""}
+    ${image ? `<img class="hero-image" src="${escapeAttr(image)}" alt="" />` : ""}
     <div class="article-detail">
       <div class="detail-meta">
         <span>${escapeHtml(article.feedTitle)}</span>
@@ -287,7 +290,7 @@ function renderDetail(): void {
       <h2>${escapeHtml(article.title)}</h2>
       ${paragraphs(article).map((text) => `<p>${escapeHtml(text)}</p>`).join("")}
       <div class="detail-actions">
-        <a class="primary-link" href="${escapeAttr(article.link)}" target="_blank" rel="noreferrer">Open original</a>
+        ${link ? `<a class="primary-link" href="${escapeAttr(link)}" target="_blank" rel="noreferrer">Open original</a>` : ""}
         <button class="secondary-button" type="button" data-save="${escapeAttr(article.id)}">
           ${saved ? "Unsave" : "Save"}
         </button>
@@ -429,6 +432,13 @@ function escapeHtml(value: string): string {
 
 function escapeAttr(value: string): string {
   return escapeHtml(value);
+}
+
+export function safeWebUrl(value: string | undefined): string | null {
+  if (!value) return null;
+  const parsed = URL.parse(value);
+  if (!parsed || !["http:", "https:"].includes(parsed.protocol)) return null;
+  return parsed.href;
 }
 
 function URLSafe(value: string): string {

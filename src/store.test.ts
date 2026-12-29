@@ -365,7 +365,7 @@ test("feeds followed during a refresh are fetched by it", async () => {
   const follow = (id: string): number =>
     store.subscribe([{ id, title: id, folder: "Tech", xmlUrl: `${base}/${id}`, htmlUrl: "" }]);
   const store = new Store(":memory:");
-  const refresher = new Refresher(store);
+  const refresher = new Refresher(store, { allowPrivateNetworks: true });
   try {
     follow("slow");
     const refresh = refresher.refreshAll();
@@ -401,8 +401,14 @@ test("feed links resolve against the page a redirect ends on, with common paths 
   await new Promise((done) => site.once("listening", done));
   const base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
   try {
-    assert.deepEqual((await discoverFeeds(base)).map((found) => found.xmlUrl), [`${base}/blog/feed.xml`]);
-    assert.deepEqual((await discoverFeeds(`${base}/broken`)).map((found) => found.xmlUrl), [`${base}/rss.xml`]);
+    assert.deepEqual(
+      (await discoverFeeds(base, { allowPrivateNetworks: true })).map((found) => found.xmlUrl),
+      [`${base}/blog/feed.xml`]
+    );
+    assert.deepEqual(
+      (await discoverFeeds(`${base}/broken`, { allowPrivateNetworks: true })).map((found) => found.xmlUrl),
+      [`${base}/rss.xml`]
+    );
   } finally {
     site.close();
   }
@@ -423,9 +429,10 @@ test("the API requires the token, keeps files private and follows a feed end to 
   const store = new Store(":memory:");
   const app = createAppServer({
     store,
-    refresher: new Refresher(store),
+    refresher: new Refresher(store, { allowPrivateNetworks: true }),
     root: process.cwd(),
-    token: "secret"
+    token: "secret",
+    allowPrivateNetworks: true
   }).listen(0, "127.0.0.1");
   await Promise.all([site, app].map((s) => new Promise((done) => (s.listening ? done(0) : s.once("listening", done)))));
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
@@ -447,9 +454,26 @@ test("the API requires the token, keeps files private and follows a feed end to 
     assert.equal((await fetch(`${base}/api/sync`)).status, 401);
     assert.equal((await fetch(`${base}/package.json`)).status, 404);
     assert.equal((await fetch(`${base}/..%2fpackage.json`)).status, 404);
-    assert.equal((await fetch(`${base}/`)).status, 200);
+    assert.equal((await fetch(`${base}/server.js`)).status, 404);
+    assert.equal((await fetch(`${base}/store.js`)).status, 404);
+    assert.equal((await fetch(`${base}/app.js.map`)).status, 404);
+    assert.equal((await fetch(`${base}/app.js`)).status, 200);
+    assert.equal((await fetch(`${base}/api-client.js`)).status, 200);
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(home.headers.get("x-frame-options"), "DENY");
+    assert.equal(home.headers.get("referrer-policy"), "no-referrer");
+    assert.match(home.headers.get("content-security-policy") || "", /default-src 'self'/);
     const login = await fetch(`${base}/?token=secret`, { redirect: "manual" });
-    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const setCookie = login.headers.get("set-cookie")!;
+    assert.doesNotMatch(setCookie, /;\s*Secure\b/i);
+    const httpsLogin = await fetch(`${base}/?token=secret`, {
+      redirect: "manual",
+      headers: { "x-forwarded-proto": "https" }
+    });
+    assert.match(httpsLogin.headers.get("set-cookie")!, /;\s*Secure\b/);
+    const cookie = setCookie.split(";")[0];
     assert.equal((await fetch(`${base}/api/sync`, { headers: { cookie } })).status, 200);
     const plain = await fetch(`${base}/api/actions`, {
       method: "POST",
@@ -585,7 +609,7 @@ test("global unread totals count shared feeds once and respect backfill and age"
 
 test("the API shares article actions across folders and accepts legacy and multi-folder edits", async (t) => {
   const store = new Store(":memory:");
-  const refresher = new Refresher(store);
+  const refresher = new Refresher(store, { allowPrivateNetworks: true });
   t.mock.method(refresher, "refresh", async () => {});
   const app = createAppServer({ store, refresher, root: process.cwd() }).listen(0, "127.0.0.1");
   t.after(() => {

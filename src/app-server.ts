@@ -17,6 +17,10 @@ const contentTypes: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".map": "application/json; charset=utf-8"
 };
+const pageAssets = new Set(["index.html", "styles.css"]);
+const scriptAssets = new Set(["app.js", "api-client.js"]);
+const htmlCsp =
+  "default-src 'self'; img-src 'self' https: http: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const maxBodyBytes = 10 * 1024 * 1024;
 const cookieName = "pruze_token";
 
@@ -36,8 +40,16 @@ export interface AppOptions {
   root: string;
   /** When set, every /api request must present it. */
   token?: string;
+  /** Allow feed discovery to contact loopback or private network addresses. */
+  allowPrivateNetworks?: boolean;
   extract?: (link: string) => Promise<string>;
 }
+
+const securityHeaders: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer"
+};
 
 function send(
   res: ServerResponse,
@@ -46,8 +58,20 @@ function send(
   type = "text/plain; charset=utf-8",
   headers: Record<string, string> = {}
 ): void {
-  res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers });
+  res.writeHead(status, {
+    ...securityHeaders,
+    "content-type": type,
+    "cache-control": "no-store",
+    ...headers
+  });
   res.end(body);
+}
+
+function isHttpsRequest(req: IncomingMessage): boolean {
+  if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+  const forwarded = req.headers["x-forwarded-proto"];
+  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim().toLowerCase();
+  return first === "https";
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -110,7 +134,14 @@ function isAuthorized(req: IncomingMessage, token: string): boolean {
   return matches(bearer || "", token) || matches(fromCookie, token);
 }
 
-export function createAppServer({ store, refresher, root, token, extract = extractFullText }: AppOptions): Server {
+export function createAppServer({
+  store,
+  refresher,
+  root,
+  token,
+  allowPrivateNetworks = false,
+  extract = extractFullText
+}: AppOptions): Server {
   const pending = new Map<string, Promise<void>>();
   async function load(id: string, link: string) {
     let html: string;
@@ -195,7 +226,7 @@ export function createAppServer({ store, refresher, root, token, extract = extra
         const query = url.searchParams.get("url") || "";
         if (!query.trim()) throw new HttpError(400, "Enter a website or feed address.");
         try {
-          sendJson(res, 200, { feeds: await discoverFeeds(query) });
+          sendJson(res, 200, { feeds: await discoverFeeds(query, { allowPrivateNetworks }) });
         } catch (error) {
           throw new HttpError(502, error instanceof Error ? error.message : "The site failed.");
         }
@@ -362,22 +393,25 @@ export function createAppServer({ store, refresher, root, token, extract = extra
   }
 
   /** Serves the web client only, so the database and repository files stay private. */
-  async function handleStatic(res: ServerResponse, url: URL): Promise<void> {
+  async function handleStatic(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const given = url.searchParams.get("token");
     if (token && given && matches(given, token)) {
-      const cookie = `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`;
-      res.writeHead(303, { location: "/", "set-cookie": cookie });
+      const secure = isHttpsRequest(req) ? "; Secure" : "";
+      const cookie = `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${secure}`;
+      res.writeHead(303, { ...securityHeaders, location: "/", "set-cookie": cookie });
       res.end();
       return;
     }
 
     const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    const isPage = name === "index.html" || name === "styles.css";
-    const isModule = /^[\w-]+\.js(\.map)?$/.test(name);
-    if (!isPage && !isModule) throw new HttpError(404, "Not found");
+    const isPage = pageAssets.has(name);
+    const isScript = scriptAssets.has(name);
+    if (!isPage && !isScript) throw new HttpError(404, "Not found");
     try {
-      const file = await readFile(join(root, isModule ? "dist" : "", name));
-      send(res, 200, file, contentTypes[extname(name)]);
+      const file = await readFile(join(root, isScript ? "dist" : "", name));
+      const extraHeaders: Record<string, string> =
+        name === "index.html" ? { "content-security-policy": htmlCsp } : {};
+      send(res, 200, file, contentTypes[extname(name)], extraHeaders);
     } catch {
       throw new HttpError(404, "Not found");
     }
@@ -387,7 +421,7 @@ export function createAppServer({ store, refresher, root, token, extract = extra
     try {
       const url = new URL(req.url || "/", "http://localhost");
       if (!url.pathname.startsWith("/api/")) {
-        await handleStatic(res, url);
+        await handleStatic(req, res, url);
         return;
       }
       if (token && !isAuthorized(req, token)) {
