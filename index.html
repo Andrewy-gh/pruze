@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pruze</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Navigation">
+        <div class="brand">
+          <span class="brand-mark">P</span>
+          <span>Pruze</span>
+        </div>
+
+        <nav class="nav-section" aria-label="Main views">
+          <button class="nav-item active" type="button" data-view="today">
+            <span>Today</span>
+            <strong id="todayCount">0</strong>
+          </button>
+          <button class="nav-item" type="button" data-view="all">
+            <span>All feeds</span>
+            <strong id="allCount">0</strong>
+          </button>
+          <button class="nav-item" type="button" data-view="saved">
+            <span>Saved</span>
+            <strong id="savedCount">0</strong>
+          </button>
+        </nav>
+
+        <div class="library-tools">
+          <button id="importButton" type="button">Import OPML</button>
+          <input id="importFile" type="file" accept=".opml,.xml" hidden />
+          <a href="/api/opml" download>Export OPML</a>
+        </div>
+        <div class="section-heading">Folders</div>
+        <div id="folderList" class="folder-list"></div>
+      </aside>
+
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow" id="contextLabel">Today</p>
+            <h1 id="viewTitle">Latest from your feeds</h1>
+          </div>
+          <div class="toolbar">
+            <label class="search">
+              <span>Search</span>
+              <input id="searchInput" type="search" placeholder="Search feeds or articles" />
+            </label>
+            <button class="icon-button" id="refreshButton" type="button" title="Refresh">
+              <span aria-hidden="true">R</span>
+            </button>
+          </div>
+        </header>
+
+        <section class="reader-grid">
+          <aside class="feed-panel" aria-label="Sources">
+            <div class="panel-title">
+              <span>Sources</span>
+              <strong id="sourceCount">0</strong>
+            </div>
+            <div id="feedList" class="feed-list"></div>
+          </aside>
+
+          <section class="stream" aria-label="Articles">
+            <div class="stream-toolbar">
+              <div>
+                <strong id="streamTitle">Today</strong>
+                <span id="loadStatus">Loading library</span>
+              </div>
+              <div class="stream-actions">
+                <button class="text-button" id="loadMoreButton" type="button">Load more sources</button>
+                <button class="text-button" id="markReadButton" type="button">Mark visible read</button>
+              </div>
+            </div>
+            <div id="articleList" class="article-list"></div>
+          </section>
+
+          <article class="article-panel" id="articlePanel" aria-label="Selected article">
+            <div class="empty-state">
+              <span class="empty-icon">RSS</span>
+              <h2>Select an article</h2>
+              <p>Import an OPML file to add your feeds.</p>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

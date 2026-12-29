@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import test, { type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { discoverFeeds, Refresher } from "./feed-fetcher.js";
+import { Store } from "./store.js";
+
+const xml = "<rss><channel><title>Example</title><item><guid>one</guid><title>One</title></item></channel></rss>";
+const lastModified = "Mon, 01 Jun 2026 12:00:00 GMT";
+
+function deferred() {
+  let resolve = (): void => {};
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function setup(t: TestContext, options: NonNullable<ConstructorParameters<typeof Refresher>[1]>) {
+  const store = new Store(":memory:");
+  const waits: number[] = [];
+  const refresher = new Refresher(store, {
+    delay: async (ms) => { waits.push(ms); },
+    random: () => 0.75,
+    ...options
+  });
+  t.after(() => store.close());
+  const follow = (id: string, xmlUrl = `https://example.test/${id}`) =>
+    store.subscribe([{ id, title: id, folder: "Test", xmlUrl, htmlUrl: "" }]);
+  const subscription = (id: string) => {
+    const result = store.subscription(id);
+    assert.ok(result);
+    return result;
+  };
+  return { store, refresher, waits, follow, subscription };
+}
+
+test("network and HTTP 408 failures back off before a successful conditional feed refresh", async (t) => {
+  const headers: Headers[] = [];
+  let cancelled = 0;
+  const { store, refresher, waits, follow, subscription } = setup(t, {
+    fetch: async (_url, init) => {
+      headers.push(new Headers(init?.headers));
+      if (headers.length === 1) throw new TypeError("fetch failed");
+      if (headers.length === 2) {
+        return new Response(new ReadableStream({ cancel: () => { cancelled++; } }), { status: 408 });
+      }
+      return new Response(xml, { headers: { etag: '"new"', "last-modified": lastModified } });
+    }
+  });
+  follow("feed");
+  store.recordFetch("feed", { etag: '"old"', lastModified, error: "Previous failure" });
+
+  await refresher.refresh([subscription("feed")]);
+  assert.equal(headers.length, 3);
+  for (const header of headers) {
+    assert.equal(header.get("if-none-match"), '"old"');
+    assert.equal(header.get("if-modified-since"), lastModified);
+  }
+  assert.deepEqual(waits, [625, 1250]);
+  assert.equal(cancelled, 1);
+  assert.equal(subscription("feed").error, "");
+  assert.equal(subscription("feed").etag, '"new"');
+  assert.equal(subscription("feed").lastModified, lastModified);
+  assert.equal(store.articles("feed").length, 1);
+});
+
+test("a timeout while reading the response body retries and 304 clears errors without replacing validators", async (t) => {
+  let attempts = 0;
+  const { store, refresher, waits, follow, subscription } = setup(t, {
+    fetch: async () => {
+      attempts++;
+      if (attempts === 1) {
+        return new Response(new ReadableStream({
+          start: (controller) => controller.error(new DOMException("Timed out", "TimeoutError"))
+        }));
+      }
+      return new Response(null, { status: 304 });
+    }
+  });
+  follow("feed");
+  store.recordFetch("feed", { etag: '"old"', lastModified, error: "Previous failure" });
+  await refresher.refresh([subscription("feed")]);
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(waits, [625]);
+  assert.equal(subscription("feed").error, "");
+  assert.equal(subscription("feed").etag, '"old"');
+  assert.equal(subscription("feed").lastModified, lastModified);
+});
+
+test("three failed requests record an error only after the last attempt", async (t) => {
+  let attempts = 0;
+  const errorsDuringRetry: string[] = [];
+  const { refresher, follow, subscription } = setup(t, {
+    fetch: async () => {
+      attempts++;
+      return new Response("Unavailable", { status: 503 });
+    },
+    delay: async () => { errorsDuringRetry.push(subscription("feed").error); }
+  });
+  follow("feed");
+  await refresher.refreshAll();
+
+  assert.equal(attempts, 3);
+  assert.deepEqual(errorsDuringRetry, ["", ""]);
+  assert.match(subscription("feed").error, /HTTP 503/);
+  assert.ok(subscription("feed").fetchedAt > 0);
+});
+
+test("404, non-feed responses, and invalid addresses fail once while other feeds succeed", async (t) => {
+  const paths: string[] = [];
+  const { refresher, waits, follow, subscription } = setup(t, {
+    fetch: async (url) => {
+      const path = new URL(String(url)).pathname;
+      paths.push(path);
+      if (path === "/missing") return new Response("Missing", { status: 404 });
+      if (path === "/page") return new Response("<html></html>");
+      return new Response(xml);
+    }
+  });
+  follow("invalid", "http://[");
+  follow("unsupported", "file:///feed");
+  follow("credentials", "https://user:password@example.test/feed");
+  follow("missing");
+  follow("page");
+  follow("feed");
+  await refresher.refreshAll();
+
+  assert.deepEqual(paths.sort(), ["/feed", "/missing", "/page"]);
+  assert.deepEqual(waits, []);
+  assert.match(subscription("invalid").error, /Invalid URL/);
+  assert.match(subscription("unsupported").error, /Only HTTP and HTTPS/);
+  assert.match(subscription("credentials").error, /cannot contain credentials/);
+  assert.match(subscription("missing").error, /HTTP 404/);
+  assert.match(subscription("page").error, /no longer returns a feed/);
+  assert.equal(subscription("feed").error, "");
+  assert.ok(subscription("feed").fetchedAt > 0);
+});
+
+test("Retry-After accepts seconds and HTTP dates and defers advice above the cap", async (t) => {
+  const now = Date.parse(lastModified);
+  const cases = [
+    { header: "3", wait: 3000 },
+    { header: new Date(now + 5000).toUTCString(), wait: 5000 },
+    { header: "10", wait: 10_000 },
+    { header: "11", wait: null },
+    { header: new Date(now + 11_000).toUTCString(), wait: null }
+  ];
+  for (const { header, wait } of cases) {
+    await t.test(header, async (subtest) => {
+      let attempts = 0;
+      const { refresher, waits, follow, subscription } = setup(subtest, {
+        now: () => now,
+        fetch: async () => ++attempts === 1
+          ? new Response(null, { status: 429, headers: { "retry-after": header } })
+          : new Response(xml)
+      });
+      follow("feed");
+      await refresher.refreshAll();
+
+      assert.equal(attempts, wait === null ? 1 : 2);
+      assert.deepEqual(waits, wait === null ? [] : [wait]);
+      assert.equal(subscription("feed").error, wait === null ? "The site answered with HTTP 429." : "");
+    });
+  }
+});
+
+test("two requests per host and twelve total, with requests to other hosts skipping the blocked queue", async (t) => {
+  const gate = deferred();
+  const hosts: string[] = [];
+  const { refresher, follow, store } = setup(t, {
+    fetch: async (url) => {
+      hosts.push(new URL(String(url)).host);
+      await gate.promise;
+      return new Response(xml);
+    }
+  });
+  for (let i = 0; i < 14; i++) follow(`shared-${i}`);
+  const shared = refresher.refresh(store.subscriptions());
+  for (let i = 0; i < 12; i++) follow(`other-${i}`, `https://other-${i}.test/feed`);
+  const others = refresher.refresh(store.subscriptions().filter(({ id }) => id.startsWith("other-")));
+  const started = [...hosts];
+  gate.resolve();
+  await Promise.all([shared, others]);
+
+  assert.equal(started.length, 12);
+  assert.equal(started.filter((host) => host === "example.test").length, 2);
+  assert.equal(hosts.filter((host) => host === "example.test").length, 14);
+  assert.equal(hosts.length, 26);
+});
+
+test("retry delays release request slots and refreshAll joins and rechecks for added feeds", async (t) => {
+  const waiting = deferred();
+  const gate = deferred();
+  const paths: string[] = [];
+  const { refresher, follow, subscription } = setup(t, {
+    concurrency: 1,
+    perHostConcurrency: 1,
+    delay: async () => {
+      waiting.resolve();
+      await gate.promise;
+    },
+    fetch: async (url) => {
+      const path = new URL(String(url)).pathname;
+      paths.push(path);
+      return paths.length === 1 ? new Response(null, { status: 500 }) : new Response(xml);
+    }
+  });
+  follow("retry");
+  const refresh = refresher.refreshAll();
+  await waiting.promise;
+  follow("manual");
+  follow("late");
+  const joined = refresher.refreshAll();
+  const manual = refresher.refresh([subscription("manual")]);
+  await setImmediate();
+  const duringDelay = [...paths];
+  gate.resolve();
+  await Promise.all([refresh, joined, manual]);
+
+  assert.equal(joined, refresh);
+  assert.deepEqual(duringDelay, ["/retry", "/manual"]);
+  assert.deepEqual(paths, ["/retry", "/manual", "/retry", "/late"]);
+  assert.equal(refresher.isRefreshing, false);
+});
+
+test("interactive discovery reports a temporary HTTP failure after one request", async (t) => {
+  let requests = 0;
+  const site = createServer((_req, res) => {
+    requests++;
+    res.writeHead(503, { "retry-after": "30" }).end("Unavailable");
+  }).listen(0, "127.0.0.1");
+  t.after(() => { site.close(); });
+  await once(site, "listening");
+  const address = site.address();
+  assert.ok(address && typeof address !== "string");
+
+  await assert.rejects(discoverFeeds(`http://127.0.0.1:${address.port}`), /HTTP 503/);
+  assert.equal(requests, 1);
+});
+
+test("a retry fetches only the named feeds, however recently they failed, and counts as refreshing", async (t) => {
+  const asked: string[] = [];
+  const { store, refresher, follow, subscription } = setup(t, {
+    fetch: async (url) => {
+      asked.push(new URL(String(url)).pathname);
+      return new Response(xml);
+    }
+  });
+  for (const id of ["broken", "other"]) {
+    follow(id);
+    store.recordFetch(id, { error: "Down" });
+  }
+
+  refresher.retryInBackground(["broken", "broken", "unknown"]);
+  assert.equal(refresher.isRefreshing, true);
+  while (refresher.isRefreshing) await setImmediate();
+  assert.deepEqual(asked, ["/broken"]);
+  assert.equal(subscription("broken").error, "");
+  assert.ok(subscription("broken").updatedAt > 0);
+  assert.equal(subscription("other").error, "Down");
+});
+
+test("a playlist followed by its web page is fetched from the feed YouTube publishes for it", async (t) => {
+  const asked: string[] = [];
+  const { refresher, follow, subscription } = setup(t, {
+    fetch: async (url) => {
+      asked.push(String(url));
+      return new Response(xml);
+    }
+  });
+  follow("playlist", "https://www.youtube.com/playlist?list=PL123");
+  await refresher.refresh([subscription("playlist")]);
+  assert.deepEqual(asked, ["https://www.youtube.com/feeds/videos.xml?playlist_id=PL123"]);
+  assert.equal(subscription("playlist").error, "");
+});

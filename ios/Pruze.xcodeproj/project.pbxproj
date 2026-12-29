@@ -1,0 +1,309 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		FEED00000000000000000001 /* FeedCore in Frameworks */ = {isa = PBXBuildFile; productRef = FEED00000000000000000002 /* FeedCore */; };
+		FEED00000000000000000003 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FEED00000000000000000004;
+			proxyType = 1;
+			remoteGlobalIDString = FEED00000000000000000005;
+			remoteInfo = Pruze;
+		};
+		FEED00000000000000000006 /* Pruze.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pruze.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FEED00000000000000000007 /* PruzeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PruzeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FEED00000000000000000008 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/App.xcconfig; sourceTree = "<group>"; };
+		FEED00000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Config/Info.plist; sourceTree = "<group>"; };
+		FEED0000000000000000000A /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+		FEED0000000000000000000B /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		FEED0000000000000000000C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEED0000000000000000000D = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FEED00000000000000000001 /* FeedCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEED0000000000000000000E = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEED0000000000000000000F = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEED00000000000000000010 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEED00000000000000000011 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FEED00000000000000000012 = {
+			isa = PBXGroup;
+			children = (
+				FEED0000000000000000000A /* App */,
+				FEED0000000000000000000B /* UITests */,
+				FEED00000000000000000008 /* App.xcconfig */,
+				FEED00000000000000000009 /* Info.plist */,
+				FEED00000000000000000013 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FEED00000000000000000013 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FEED00000000000000000006 /* Pruze.app */,
+				FEED00000000000000000007 /* PruzeUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FEED00000000000000000005 /* Pruze */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FEED00000000000000000014;
+			buildPhases = (
+				FEED0000000000000000000C,
+				FEED0000000000000000000D,
+				FEED0000000000000000000E,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				FEED0000000000000000000A,
+			);
+			name = Pruze;
+			packageProductDependencies = (
+				FEED00000000000000000002 /* FeedCore */,
+			);
+			productName = Pruze;
+			productReference = FEED00000000000000000006;
+			productType = "com.apple.product-type.application";
+		};
+		FEED00000000000000000016 /* PruzeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FEED00000000000000000017;
+			buildPhases = (
+				FEED0000000000000000000F,
+				FEED00000000000000000010,
+				FEED00000000000000000011,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FEED00000000000000000015,
+			);
+			fileSystemSynchronizedGroups = (
+				FEED0000000000000000000B,
+			);
+			name = PruzeUITests;
+			productName = PruzeUITests;
+			productReference = FEED00000000000000000007;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		FEED00000000000000000015 = {
+			isa = PBXTargetDependency;
+			target = FEED00000000000000000005 /* Pruze */;
+			targetProxy = FEED00000000000000000003;
+		};
+		FEED00000000000000000004 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					FEED00000000000000000016 = {
+						TestTargetID = FEED00000000000000000005;
+					};
+				};
+			};
+			buildConfigurationList = FEED00000000000000000018;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = FEED00000000000000000012;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				FEED00000000000000000019 /* XCLocalSwiftPackageReference "FeedCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = FEED00000000000000000013 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FEED00000000000000000005 /* Pruze */,
+				FEED00000000000000000016 /* PruzeUITests */,
+			);
+		};
+		FEED0000000000000000001A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FEED00000000000000000008 /* App.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		FEED0000000000000000001B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FEED00000000000000000008 /* App.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		FEED0000000000000000001C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Pruze;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.news";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connects to your own feed server on this network.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		FEED0000000000000000001D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Pruze;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.news";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connects to your own feed server on this network.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		FEED0000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Pruze;
+			};
+			name = Debug;
+		};
+		FEED0000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Pruze;
+			};
+			name = Release;
+		};
+		FEED00000000000000000018 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FEED0000000000000000001A /* Debug */,
+				FEED0000000000000000001B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FEED00000000000000000014 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FEED0000000000000000001C /* Debug */,
+				FEED0000000000000000001D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FEED00000000000000000017 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FEED0000000000000000001E /* Debug */,
+				FEED0000000000000000001F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FEED00000000000000000019 /* XCLocalSwiftPackageReference "FeedCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = FeedCore;
+		};
+		FEED00000000000000000002 /* FeedCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FeedCore;
+		};
+	};
+	rootObject = FEED00000000000000000004 /* Project object */;
+}
