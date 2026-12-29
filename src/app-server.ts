@@ -122,8 +122,13 @@ function matches(given: string, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function isAuthorized(req: IncomingMessage, token: string): boolean {
+function authCookieHeader(token: string, secure: boolean): string {
+  return `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${secure ? "; Secure" : ""}`;
+}
+
+function authMethod(req: IncomingMessage, token: string): "bearer" | "cookie" | null {
   const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+  if (matches(bearer || "", token)) return "bearer";
   const cookie = req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${cookieName}=([^;]+)`))?.[1];
   let fromCookie = "";
   try {
@@ -131,7 +136,7 @@ function isAuthorized(req: IncomingMessage, token: string): boolean {
   } catch {
     // A malformed cookie is the same as no cookie.
   }
-  return matches(bearer || "", token) || matches(fromCookie, token);
+  return matches(fromCookie, token) ? "cookie" : null;
 }
 
 export function createAppServer({
@@ -396,8 +401,7 @@ export function createAppServer({
   async function handleStatic(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const given = url.searchParams.get("token");
     if (token && given && matches(given, token)) {
-      const secure = isHttpsRequest(req) ? "; Secure" : "";
-      const cookie = `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${secure}`;
+      const cookie = authCookieHeader(token, isHttpsRequest(req));
       res.writeHead(303, { ...securityHeaders, location: "/", "set-cookie": cookie });
       res.end();
       return;
@@ -424,8 +428,12 @@ export function createAppServer({
         await handleStatic(req, res, url);
         return;
       }
-      if (token && !isAuthorized(req, token)) {
-        throw new HttpError(401, "The access token is missing or wrong.");
+      if (token) {
+        const auth = authMethod(req, token);
+        if (!auth) throw new HttpError(401, "The access token is missing or wrong.");
+        if (auth === "cookie" && isHttpsRequest(req)) {
+          res.setHeader("set-cookie", authCookieHeader(token, true));
+        }
       }
       await handleApi(req, res, url);
     } catch (error) {

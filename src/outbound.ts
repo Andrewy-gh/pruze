@@ -1,3 +1,4 @@
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { get as httpGet, type IncomingMessage } from "node:http";
 import { get as httpsGet } from "node:https";
@@ -12,7 +13,7 @@ export class UnsafeUrlError extends Error {
   }
 }
 
-export type ResolveHost = (host: string) => Promise<Array<{ address: string }>>;
+export type ResolveHost = (host: string) => Promise<Array<{ address: string; family?: number }>>;
 
 export function isPublicIp(address: string): boolean {
   let ip: ipaddr.IPv4 | ipaddr.IPv6;
@@ -28,11 +29,32 @@ export function isPublicIp(address: string): boolean {
   return true;
 }
 
-export async function resolveCheckedAddress(
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    void promise.catch(() => {});
+    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+export async function resolveCheckedAddresses(
   url: URL,
   signal: AbortSignal,
   options: { allowPrivateNetworks?: boolean; resolve?: ResolveHost } = {}
-): Promise<string> {
+): Promise<LookupAddress[]> {
   if (!["http:", "https:"].includes(url.protocol)) {
     throw new UnsafeUrlError("Only HTTP and HTTPS addresses are supported.");
   }
@@ -41,37 +63,63 @@ export async function resolveCheckedAddress(
   }
   const resolve = options.resolve ?? ((host: string) => lookup(host, { all: true, order: "ipv4first" }));
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = await resolve(host);
+  const rawAddresses = await awaitWithSignal(resolve(host), signal);
   signal.throwIfAborted();
-  if (!addresses.length) {
+  if (!rawAddresses.length) {
     throw new UnsafeUrlError("The site address could not be resolved.");
   }
-  if (!options.allowPrivateNetworks && addresses.some(({ address }) => !isPublicIp(address))) {
+  if (!options.allowPrivateNetworks && rawAddresses.some(({ address }) => !isPublicIp(address))) {
     throw new UnsafeUrlError("Private or local network addresses are blocked.");
   }
-  return addresses[0].address;
+  return rawAddresses.map(({ address, family }) => ({
+    address,
+    family: family ?? (address.includes(":") ? 6 : 4)
+  }));
 }
+
+export type SendPinnedRequest = (
+  url: URL,
+  addresses: LookupAddress[],
+  headers: Record<string, string>,
+  signal: AbortSignal
+) => Promise<IncomingMessage>;
 
 function sendPinnedRequest(
   url: URL,
-  address: string,
+  addresses: LookupAddress[],
   headers: Record<string, string>,
   signal: AbortSignal
 ): Promise<IncomingMessage> {
   const get = url.protocol === "https:" ? httpsGet : httpGet;
-  const family = address.includes(":") ? 6 : 4;
   return new Promise((resolve, reject) => {
-    get(
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
+    const req = get(
       url,
       {
         signal,
         agent: false,
-        family,
-        lookup: (_, _options, done) => done(null, address, family),
+        lookup: (_, options, done) => {
+          if (typeof options === "object" && options.all) {
+            done(null, addresses);
+          } else {
+            done(null, addresses[0].address, addresses[0].family);
+          }
+        },
         headers: { "accept-encoding": "identity", ...headers }
       },
-      resolve
-    ).on("error", reject);
+      (res) => finish(() => resolve(res))
+    );
+    req.once("upgrade", (_res, socket) => {
+      socket.destroy();
+      finish(() => reject(new Error("HTTP protocol upgrades are not supported.")));
+    });
+    req.once("error", (error) => finish(() => reject(error)));
+    req.once("close", () => finish(() => reject(new Error("The connection closed before a response was received."))));
   });
 }
 
@@ -114,16 +162,24 @@ export interface PinnedFetchOptions {
   allowPrivateNetworks?: boolean;
   maxRedirects?: number;
   resolve?: ResolveHost;
+  send?: SendPinnedRequest;
 }
 
 export async function pinnedFetch(input: URL | string, options: PinnedFetchOptions): Promise<Response> {
-  const { headers = {}, signal, allowPrivateNetworks = false, maxRedirects = 5, resolve } = options;
+  const {
+    headers = {},
+    signal,
+    allowPrivateNetworks = false,
+    maxRedirects = 5,
+    resolve,
+    send = sendPinnedRequest
+  } = options;
   let current = typeof input === "string" ? URL.parse(input) : input;
   if (!current) throw new UnsafeUrlError("Invalid feed address.");
 
   for (let redirects = 0; ; redirects++) {
-    const address = await resolveCheckedAddress(current, signal, { allowPrivateNetworks, resolve });
-    const response = await sendPinnedRequest(current, address, headers, signal);
+    const addresses = await resolveCheckedAddresses(current, signal, { allowPrivateNetworks, resolve });
+    const response = await send(current, addresses, headers, signal);
     const status = response.statusCode ?? 0;
 
     if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {

@@ -474,7 +474,14 @@ test("the API requires the token, keeps files private and follows a feed end to 
     });
     assert.match(httpsLogin.headers.get("set-cookie")!, /;\s*Secure\b/);
     const cookie = setCookie.split(";")[0];
-    assert.equal((await fetch(`${base}/api/sync`, { headers: { cookie } })).status, 200);
+    const httpSync = await fetch(`${base}/api/sync`, { headers: { cookie } });
+    assert.equal(httpSync.status, 200);
+    assert.equal(httpSync.headers.get("set-cookie"), null);
+    const httpsSync = await fetch(`${base}/api/sync`, {
+      headers: { cookie, "x-forwarded-proto": "https" }
+    });
+    assert.equal(httpsSync.status, 200);
+    assert.match(httpsSync.headers.get("set-cookie")!, /;\s*Secure\b/);
     const plain = await fetch(`${base}/api/actions`, {
       method: "POST",
       headers: { cookie, "content-type": "text/plain" },

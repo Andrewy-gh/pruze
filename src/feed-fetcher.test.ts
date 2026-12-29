@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { discoverFeeds, Refresher } from "./feed-fetcher.js";
@@ -308,28 +308,79 @@ test("outbound IP policy blocks loopback, private, link-local, metadata, and Azu
   }
 });
 
-test("pinnedFetch blocks redirects to private addresses", async (t) => {
-  const site = createServer((req, res) => {
-    if (req.url === "/start") {
-      res.writeHead(302, { location: "http://127.0.0.1/secret" }).end();
-    } else {
-      res.end("secret");
-    }
-  }).listen(0, "127.0.0.1");
-  t.after(() => { site.close(); });
-  await once(site, "listening");
-  const address = site.address();
-  assert.ok(address && typeof address !== "string");
-
-  // First hop resolves to loopback only because our test server listens on 127.0.0.1;
-  // simulate a public-looking initial hop that redirects to loopback by testing allowPrivateNetworks=false directly.
+test("pinnedFetch blocks redirects to private addresses after an allowed first hop", async () => {
+  const hops: string[] = [];
   await assert.rejects(
-    pinnedFetch(`http://public.example:${address.port}/start`, {
+    pinnedFetch("http://public.example/start", {
       signal: AbortSignal.timeout(5000),
-      resolve: async (host) => (host === "public.example" ? [{ address: "127.0.0.1" }] : [{ address: "127.0.0.1" }])
+      resolve: async (host) =>
+        host === "public.example"
+          ? [{ address: "93.184.216.34", family: 4 }]
+          : [{ address: "127.0.0.1", family: 4 }],
+      send: async (url) => {
+        hops.push(url.href);
+        const res = new EventEmitter() as any;
+        res.statusCode = 302;
+        res.headers = { location: "http://internal.example/secret" };
+        res.destroy = () => {};
+        return res;
+      }
     }),
     UnsafeUrlError
   );
+  assert.deepEqual(hops, ["http://public.example/start"]);
+});
+
+test("pinnedFetch enforces abort signal during stalled DNS lookup and rejects HTTP upgrades", async (t) => {
+  const controller = new AbortController();
+  const lookupPromise = pinnedFetch("http://slow-dns.example/feed.xml", {
+    signal: controller.signal,
+    resolve: () => new Promise(() => {})
+  });
+  controller.abort(new DOMException("Timed out", "TimeoutError"));
+  await assert.rejects(lookupPromise, { name: "TimeoutError" });
+
+  const upgradeServer = createServer().listen(0, "127.0.0.1");
+  upgradeServer.on("request", (_req, res) => {
+    res.socket?.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    res.socket?.end();
+  });
+  t.after(() => { upgradeServer.close(); });
+  await once(upgradeServer, "listening");
+  const address = upgradeServer.address();
+  assert.ok(address && typeof address !== "string");
+
+  await assert.rejects(
+    pinnedFetch(`http://127.0.0.1:${address.port}/feed.xml`, {
+      signal: AbortSignal.timeout(5000),
+      allowPrivateNetworks: true
+    }),
+    /upgrades|closed/i
+  );
+});
+
+test("pinnedFetch passes all validated addresses to connection fallback", async () => {
+  let receivedAddresses: Array<{ address: string; family: number }> = [];
+  const res = await pinnedFetch("http://dual.example/feed.xml", {
+    signal: AbortSignal.timeout(5000),
+    resolve: async () => [
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }
+    ],
+    send: async (_url, addresses) => {
+      receivedAddresses = addresses;
+      const incoming = new EventEmitter() as any;
+      incoming.statusCode = 304;
+      incoming.headers = {};
+      incoming.destroy = () => {};
+      return incoming;
+    }
+  });
+  assert.equal(res.status, 304);
+  assert.deepEqual(receivedAddresses, [
+    { address: "93.184.216.34", family: 4 },
+    { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }
+  ]);
 });
 
 test("feed downloads reject oversized responses without retrying", async (t) => {

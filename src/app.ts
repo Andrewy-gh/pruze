@@ -436,9 +436,13 @@ function escapeAttr(value: string): string {
 
 export function safeWebUrl(value: string | undefined): string | null {
   if (!value) return null;
-  const parsed = URL.parse(value);
-  if (!parsed || !["http:", "https:"].includes(parsed.protocol)) return null;
-  return parsed.href;
+  try {
+    const parsed = new URL(value);
+    if (!["http:", "https:"].includes(parsed.protocol)) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }
 
 function URLSafe(value: string): string {
