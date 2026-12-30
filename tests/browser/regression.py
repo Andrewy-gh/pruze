@@ -188,7 +188,21 @@ def run_viewport(browser, width: int):
             page.locator("[data-article]").filter(has_text="Archive").wait_for()
 
             click("Newsletter inbox")
+            page.get_by_role("button", name="Revoke Digest").wait_for()
+            page.route("**/api/newsletters", lambda route: route.fulfill(status=503, json={"error": "Offline"}), times=1)
             click("Revoke Digest")
+            page.get_by_text("Could not confirm revocation.", exact=False).wait_for()
+            assert page.get_by_role("button", name="Close").is_enabled()
+            page.route("**/api/newsletters", lambda route: pending.append(route), times=1)
+            with page.expect_request("**/api/newsletters"):
+                click("Revoke Digest")
+            assert page.get_by_role("button", name="Close").is_disabled()
+            page.keyboard.press("Escape")
+            assert page.locator(".newsletter-inbox").is_visible()
+            pending.pop().continue_()
+            wait("Digest · Revoked")
+            click("Close")
+            click("Newsletter inbox")
             wait("Digest · Revoked")
             msg["messageId"] = "two"
             assert deliver() == 422

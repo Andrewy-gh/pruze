@@ -117,3 +117,18 @@ test("site previews decode gzip sitemap files and HTTP encoding within the byte 
     response(200, { "content-type": "application/gzip" }, gzipSync(Buffer.alloc(2097153))), resolve, true),
     { code: "too_large" });
 });
+
+test("generic gzip sitemaps require a matching final path and valid compressed data", async () => {
+  const headers = { "content-type": "application/octet-stream" };
+  const xml = "<urlset/>";
+  const file = url + ".xml.gz?version=2";
+  const send = async () => response(200, headers, gzipSync(xml));
+  const site = await download(file, signal, send, resolve, true);
+  assert.equal(site.bytes.toString(), xml);
+  await assert.rejects(download(file, signal, send, resolve), { code: "non_html" });
+  await assert.rejects(download(url, signal, send, resolve, true), { code: "non_html" });
+  await assert.rejects(download(file, signal, async () => response(200, headers, Buffer.from(xml)), resolve, true),
+    { code: "fetch_failed" });
+  await assert.rejects(download(file, signal, async () => response(200, headers, gzipSync(Buffer.alloc(2097153))), resolve, true),
+    { code: "too_large" });
+});

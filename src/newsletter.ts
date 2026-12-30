@@ -35,12 +35,12 @@ export function deliver(store: Store, message: Record<string, unknown>) {
     const link = doc.createElement("a");
     link.href = url.href;
     link.rel = "noreferrer noopener";
-    link.textContent = a.textContent?.trim() || url.hostname;
+    link.textContent = a.textContent?.trim() || a.querySelector("img")?.alt.trim() || url.hostname;
     clean.append(link,doc.createElement("br"));
   }
   for (const node of doc.querySelectorAll("br,p,div,li,h1,h2,h3,tr")) node.after("\n");
   const lines = (doc.body.textContent || "").split("\n").map(line => line.trim()).filter(Boolean);
-  if (!lines.length) return false;
+  if (!lines.length && !clean.childElementCount) return false;
   for (const line of [...lines].reverse()) {
     const p = doc.createElement("p");
     p.textContent = line;
@@ -52,7 +52,7 @@ export function deliver(store: Store, message: Record<string, unknown>) {
   if (store.article(articleId)) return true;
   store.saveArticles(sub,[{ id: articleId, subscriptionId: id, feedUrl: sub.xmlUrl, feedTitle: sub.title,
     folder: sub.folder, sourceIdKind: "feed_guid", sourceIdValue: key, title, author, link: "",
-    summary: lines.join(" ").slice(0,300), contentHtml, image: "", date: date.toISOString(),
+    summary: (lines.join(" ") || clean.textContent || title).slice(0,300), contentHtml, image: "", date: date.toISOString(),
     timestamp: date.valueOf(), fetchedAt: new Date().toISOString(), isBackfill: false }]);
   store.recordFetch(id,{});
   return true;

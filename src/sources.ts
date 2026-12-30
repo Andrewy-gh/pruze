@@ -1,8 +1,9 @@
 import { createDialogController } from "./dialog-state.js";
 
-export async function post(path: string, body: object) {
+export async function post(path: string, body: object, signal?: AbortSignal) {
   const response = await fetch("/api/" + path, {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body)
   });
@@ -183,15 +184,15 @@ action(nav, "Newsletter inbox", async () => {
   const dialog = document.createElement("dialog");
   dialog.className = "newsletter-inbox";
   document.body.append(dialog);
-  let createBtn: HTMLButtonElement;
+  let created = false;
   const closeInbox = action(dialog, "Close", () => {
     inboxState.invalidate();
     dialog.remove();
     if (created) location.reload();
   });
   const inboxState = createDialogController((busy) => {
-    closeInbox.disabled = busy;
-    if (createBtn) createBtn.disabled = busy;
+    for (const button of dialog.querySelectorAll("button")) button.disabled = busy;
+    createBtn.disabled = busy || created;
   });
   dialog.oncancel = (event) => {
     event.preventDefault();
@@ -209,19 +210,18 @@ action(nav, "Newsletter inbox", async () => {
       row.textContent = revokedText;
       return;
     }
-    action(row, "Revoke " + title, async () => {
+    action(row, "Revoke " + title, () => inboxState.runSave(async () => {
       try {
-        await post("newsletters", { revoke: id });
+        await post("newsletters", { revoke: id }, AbortSignal.timeout(15000));
         row.textContent = revokedText;
         if (result.dataset.id === id) result.textContent = "";
-      } catch (e) {
-        row.append(String(e));
+      } catch {
+        row.append(" Could not confirm revocation. Retry or reopen the inbox.");
       }
-    });
+    }));
   }
 
-  let created = false;
-  createBtn = action(dialog, "Create local test address", async () => {
+  const createBtn = action(dialog, "Create local test address", async () => {
     const title = prompt("Newsletter title")?.trim();
     if (!title) return;
     const folderName = prompt("Folder", "Newsletters");
@@ -237,7 +237,6 @@ action(nav, "Newsletter inbox", async () => {
         result.textContent = String(e);
       }
     });
-    if (created) createBtn.disabled = true;
   });
 
   createBtn.disabled = true;
