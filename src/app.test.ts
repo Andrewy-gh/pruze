@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 test("a new web library offers OPML import and export", async (t) => {
   const dom = new JSDOM(readFileSync("index.html", "utf8"));
   const { document } = dom.window;
+  Object.assign(dom.window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });
   const originalFetch = globalThis.fetch;
@@ -19,6 +20,7 @@ test("a new web library offers OPML import and export", async (t) => {
   });
   let imported = "";
   globalThis.fetch = async (url, options) => {
+    if (url === "/api/website/alerts") return Response.json([]);
     if (url === "/api/subscriptions") return Response.json({ subscriptions: [] });
     if (url === "/api/opml" && options?.method === "POST") {
       imported = JSON.parse(String(options.body)).opml;

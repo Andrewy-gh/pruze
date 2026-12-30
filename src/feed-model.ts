@@ -190,12 +190,24 @@ export function subscriptionId(xmlUrl: string): string {
   return `sub_${hash(xmlUrl)}`;
 }
 
+/** Reserved RFC 2606 `.invalid` hosts used for synthetic non-RSS subscriptions. */
+export function isSyntheticSubscriptionUrl(xmlUrl: string): boolean {
+  const parsed = URL.parse(xmlUrl);
+  if (!parsed) return false;
+  const host = parsed.hostname.toLowerCase();
+  return host === "invalid" || host.endsWith(".invalid");
+}
+
 type ImportedSubscription = Subscription & { folders: string[] };
 
-export function parseSubscriptions(opml: string): ImportedSubscription[] {
+export function parseSubscriptionsWithStats(opml: string): {
+  subscriptions: ImportedSubscription[];
+  skippedSynthetic: number;
+} {
   const subscriptions = new Map<string, ImportedSubscription>();
   const openOutlines: string[] = [];
   const tags = opml.matchAll(/<\/outline\s*>|<outline\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi);
+  let skippedSynthetic = 0;
 
   for (const [tag] of tags) {
     if (tag.startsWith("</")) {
@@ -208,6 +220,10 @@ export function parseSubscriptions(opml: string): ImportedSubscription[] {
     const folder = openOutlines.filter(Boolean).at(-1) || "Uncategorized";
     if (!tag.endsWith("/>")) openOutlines.push(xmlUrl ? "" : title);
     if (!xmlUrl) continue;
+    if (isSyntheticSubscriptionUrl(xmlUrl)) {
+      skippedSynthetic++;
+      continue;
+    }
 
     const id = subscriptionId(xmlUrl);
     const existing = subscriptions.get(id);
@@ -225,7 +241,11 @@ export function parseSubscriptions(opml: string): ImportedSubscription[] {
     });
   }
 
-  return [...subscriptions.values()];
+  return { subscriptions: [...subscriptions.values()], skippedSynthetic };
+}
+
+export function parseSubscriptions(opml: string): ImportedSubscription[] {
+  return parseSubscriptionsWithStats(opml).subscriptions;
 }
 
 function escapeXml(value: string): string {
@@ -236,12 +256,27 @@ function escapeXml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-export function renderOpml(subscriptions: Subscription[]): string {
+export function exportOpml(subscriptions: Subscription[]): {
+  opml: string;
+  exported: number;
+  skipped: number;
+  skippedTitles: string[];
+} {
+  const exportable: Subscription[] = [];
+  const skippedTitles: string[] = [];
+  for (const subscription of subscriptions) {
+    if ((subscription.kind && subscription.kind !== "rss") || isSyntheticSubscriptionUrl(subscription.xmlUrl)) {
+      skippedTitles.push(subscription.title);
+    } else {
+      exportable.push(subscription);
+    }
+  }
+
   // A feed may prefer A before B while another prefers B before A. Reuse a
   // heading only when it follows the preceding membership of this feed.
-  const primary = [...new Set(subscriptions.map((feed) => feed.folder))];
+  const primary = [...new Set(exportable.map((feed) => feed.folder))];
   const groups = primary.map((folder) => ({ folder, feeds: [] as Subscription[] }));
-  for (const subscription of subscriptions) {
+  for (const subscription of exportable) {
     let previous = -1;
     for (const folder of new Set(subscription.folders ?? [subscription.folder])) {
       let index = groups.findIndex((group, i) => i > previous && group.folder === folder);
@@ -260,7 +295,15 @@ export function renderOpml(subscriptions: Subscription[]): string {
     return `        <outline text="${name}" title="${name}">\n${lines.join("\n")}\n        </outline>`;
   });
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="1.0">\n    <head><title>Subscriptions</title></head>\n    <body>\n${body.join("\n")}\n    </body>\n</opml>\n`;
+  const note = skippedTitles.length
+    ? `\n    <!-- Omitted ${skippedTitles.length} non-RSS subscription(s) not representable in OPML -->`
+    : "";
+  const opml = `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="1.0">\n    <head><title>Subscriptions</title></head>${note}\n    <body>\n${body.join("\n")}\n    </body>\n</opml>\n`;
+  return { opml, exported: exportable.length, skipped: skippedTitles.length, skippedTitles };
+}
+
+export function renderOpml(subscriptions: Subscription[]): string {
+  return exportOpml(subscriptions).opml;
 }
 
 export function isFeed(xml: string): boolean {

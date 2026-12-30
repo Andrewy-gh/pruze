@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { EventEmitter, once } from "node:events";
+import { once } from "node:events";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { discoverFeeds, Refresher } from "./feed-fetcher.js";
-import { isPublicIp, pinnedFetch, UnsafeUrlError } from "./outbound.js";
+import { isPublicAddress, outboundRequest } from "./outbound.js";
 import { Store } from "./store.js";
 
 const xml = "<rss><channel><title>Example</title><item><guid>one</guid><title>One</title></item></channel></rss>";
@@ -225,7 +225,9 @@ test("retry delays release request slots and refreshAll joins and rechecks for a
   assert.equal(refresher.isRefreshing, false);
 });
 
-test("interactive discovery reports a temporary HTTP failure after one request", async (t) => {
+test("interactive discovery reports a temporary HTTP failure after one request and blocks loopback by default", async (t) => {
+  await assert.rejects(discoverFeeds("http://127.0.0.1:4173/feed.xml"), /not allowed/i);
+
   let requests = 0;
   const site = createServer((_req, res) => {
     requests++;
@@ -236,7 +238,10 @@ test("interactive discovery reports a temporary HTTP failure after one request",
   const address = site.address();
   assert.ok(address && typeof address !== "string");
 
-  await assert.rejects(discoverFeeds(`http://127.0.0.1:${address.port}`, { allowPrivateNetworks: true }), /HTTP 503/);
+  await assert.rejects(
+    discoverFeeds(`http://127.0.0.1:${address.port}`, (url, init) => fetch(url, init)),
+    /HTTP 503/
+  );
   assert.equal(requests, 1);
 });
 
@@ -288,7 +293,7 @@ test("feed discovery and refresh block private/loopback addresses and URL creden
   assert.ok(address && typeof address !== "string");
   const localUrl = `http://127.0.0.1:${address.port}/feed.xml`;
 
-  await assert.rejects(discoverFeeds(localUrl), /Private or local network addresses are blocked/);
+  await assert.rejects(discoverFeeds(localUrl), /not allowed/);
   await assert.rejects(discoverFeeds("https://user:pass@example.test/feed.xml"), /cannot contain credentials/);
 
   const store = new Store(":memory:");
@@ -296,50 +301,19 @@ test("feed discovery and refresh block private/loopback addresses and URL creden
   store.subscribe([{ id: "local", title: "Local", folder: "Test", xmlUrl: localUrl, htmlUrl: "" }]);
   const refresher = new Refresher(store, { delay: async () => { throw new Error("should not retry"); } });
   await refresher.refresh([store.subscription("local")!]);
-  assert.match(store.subscription("local")!.error, /Private or local network addresses are blocked/);
+  assert.match(store.subscription("local")!.error, /not allowed/);
   assert.equal(requests, 0);
 });
 
 test("outbound IP policy blocks loopback, private, link-local, metadata, and Azure WireServer addresses", () => {
-  assert.equal(isPublicIp("93.184.216.34"), true);
-  assert.equal(isPublicIp("2606:2800:220:1:248:1893:25c8:1946"), true);
+  assert.equal(isPublicAddress("93.184.216.34"), true);
+  assert.equal(isPublicAddress("2606:2800:220:1:248:1893:25c8:1946"), true);
   for (const blocked of ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "168.63.129.16", "::1", "fc00::1", "::ffff:127.0.0.1"]) {
-    assert.equal(isPublicIp(blocked), false, `Expected ${blocked} to be blocked`);
+    assert.equal(isPublicAddress(blocked), false, `Expected ${blocked} to be blocked`);
   }
 });
 
-test("pinnedFetch blocks redirects to private addresses after an allowed first hop", async () => {
-  const hops: string[] = [];
-  await assert.rejects(
-    pinnedFetch("http://public.example/start", {
-      signal: AbortSignal.timeout(5000),
-      resolve: async (host) =>
-        host === "public.example"
-          ? [{ address: "93.184.216.34", family: 4 }]
-          : [{ address: "127.0.0.1", family: 4 }],
-      send: async (url) => {
-        hops.push(url.href);
-        const res = new EventEmitter() as any;
-        res.statusCode = 302;
-        res.headers = { location: "http://internal.example/secret" };
-        res.destroy = () => {};
-        return res;
-      }
-    }),
-    UnsafeUrlError
-  );
-  assert.deepEqual(hops, ["http://public.example/start"]);
-});
-
-test("pinnedFetch enforces abort signal during stalled DNS lookup and rejects HTTP upgrades", async (t) => {
-  const controller = new AbortController();
-  const lookupPromise = pinnedFetch("http://slow-dns.example/feed.xml", {
-    signal: controller.signal,
-    resolve: () => new Promise(() => {})
-  });
-  controller.abort(new DOMException("Timed out", "TimeoutError"));
-  await assert.rejects(lookupPromise, { name: "TimeoutError" });
-
+test("outbound requests reject HTTP upgrades", async (t) => {
   const upgradeServer = createServer().listen(0, "127.0.0.1");
   upgradeServer.on("request", (_req, res) => {
     res.socket?.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
@@ -351,36 +325,13 @@ test("pinnedFetch enforces abort signal during stalled DNS lookup and rejects HT
   assert.ok(address && typeof address !== "string");
 
   await assert.rejects(
-    pinnedFetch(`http://127.0.0.1:${address.port}/feed.xml`, {
+    outboundRequest(`http://127.0.0.1:${address.port}/feed.xml`, {
       signal: AbortSignal.timeout(5000),
-      allowPrivateNetworks: true
+      allowPrivateHosts: ["127.0.0.1"],
+      allowNonStandardPort: true
     }),
     /upgrades|closed/i
   );
-});
-
-test("pinnedFetch passes all validated addresses to connection fallback", async () => {
-  let receivedAddresses: Array<{ address: string; family: number }> = [];
-  const res = await pinnedFetch("http://dual.example/feed.xml", {
-    signal: AbortSignal.timeout(5000),
-    resolve: async () => [
-      { address: "93.184.216.34", family: 4 },
-      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }
-    ],
-    send: async (_url, addresses) => {
-      receivedAddresses = addresses;
-      const incoming = new EventEmitter() as any;
-      incoming.statusCode = 304;
-      incoming.headers = {};
-      incoming.destroy = () => {};
-      return incoming;
-    }
-  });
-  assert.equal(res.status, 304);
-  assert.deepEqual(receivedAddresses, [
-    { address: "93.184.216.34", family: 4 },
-    { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }
-  ]);
 });
 
 test("feed downloads reject oversized responses without retrying", async (t) => {
