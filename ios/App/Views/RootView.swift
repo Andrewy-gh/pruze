@@ -3,7 +3,9 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @State private var tab = UserDefaults.standard.string(forKey: SettingsKey.startPage) ?? StartPage.today.rawValue
+    @State private var tab = (
+        UserDefaults.standard.string(forKey: SettingsKey.startPage).flatMap(StartPage.init(rawValue:)) ?? .all
+    ).rawValue
     @State private var todayVisit = 0
 
     var body: some View {
@@ -11,6 +13,9 @@ struct RootView: View {
             NavigationStack { ConnectionView(isSetup: true) }
         } else {
             TabView(selection: $tab) {
+                Tab("All", systemImage: "tray.full", value: StartPage.all.rawValue) {
+                    NavigationStack { StreamView(scope: .all).feedDestinations() }
+                }
                 Tab("Today", systemImage: "sun.max", value: StartPage.today.rawValue) {
                     NavigationStack { TodayView(visit: todayVisit).feedDestinations() }
                 }

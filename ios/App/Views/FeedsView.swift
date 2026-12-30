@@ -39,7 +39,6 @@ struct FeedsView: View {
     var body: some View {
         List {
             Section {
-                row("All Articles", systemImage: "tray.full", scope: .all)
                 row("Recently Read", systemImage: "clock", scope: .recentlyRead)
                 row("Annotated", systemImage: "highlighter", scope: .annotated)
             }

@@ -29,7 +29,7 @@ struct StreamView: View {
         let defaults = UserDefaults.standard
         let layout = defaults.string(forKey: SettingsKey.layout).flatMap(ListLayout.init) ?? .magazine
         _layout = AppStorage(wrappedValue: layout, "\(SettingsKey.layout).\(key)")
-        _unreadOnly = AppStorage(wrappedValue: true, "\(SettingsKey.unreadOnly).\(key)")
+        _unreadOnly = AppStorage(wrappedValue: scope != .all, "\(SettingsKey.unreadOnly).\(key)")
         _oldestFirst = AppStorage(wrappedValue: false, "\(SettingsKey.oldestFirst).\(key)")
     }
 
@@ -44,6 +44,7 @@ struct StreamView: View {
             }
             ForEach(articles) { article in
                 ArticleLink(article: article, ids: shownIds, layout: layout, showsSource: !isSingleFeed)
+                    .accessibilityIdentifier("stream-article-\(article.id)")
                     .onGeometryChange(for: Bool.self) { [listTop] in
                         $0.frame(in: .global).maxY < listTop
                     } action: { wasAbove, isAbove in
