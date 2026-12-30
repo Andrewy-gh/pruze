@@ -152,7 +152,7 @@ final class AppModel {
     private func finishSync() {
         isSyncing = false
         // Actions taken during the last exchange were not part of it.
-        if syncError == nil, !library.pending.isEmpty { scheduleSend() }
+        if syncError == nil, library.pendingChangeCount > 0 { scheduleSend() }
     }
 
     /// Sends local actions, then receives changes. Returns whether the server is still fetching feeds.
@@ -166,12 +166,26 @@ final class AppModel {
             refusedChanges += refused.count
             anyRefused = anyRefused || !refused.isEmpty
         }
+        // Preferences are PATCHes, not article actions. A feed may no longer exist,
+        // so allow sync to remove it even when its PATCH was rejected.
+        var failures: [String: FeedError] = [:]
+        for (id, enabled) in library.pendingFullText {
+            guard connection == client.connection else { throw CancellationError() }
+            do {
+                try await client.setAlwaysFetchFullText(enabled, for: id)
+                guard connection == client.connection else { throw CancellationError() }
+                library.confirmFullText(enabled, for: id)
+            } catch let error as FeedError where !error.affectsEveryRequest {
+                failures[id] = error
+            }
+        }
         // A refused change was already shown here, so start over from what the server holds.
         let response = try await client.sync(epoch: library.epoch, cursor: anyRefused ? 0 : library.cursor)
         guard connection == client.connection else { throw CancellationError() }
         library.merge(response)
         lastSyncedAt = .now
         scheduleSave()
+        for (id, error) in failures where library.pendingFullText[id] != nil { throw error }
         return response.refreshing
     }
 
@@ -194,7 +208,49 @@ final class AppModel {
     private func downloadForOffline() async {
         guard let client else { return }
         await file.removeContent(except: Set(library.articles.keys))
-        await file.download(library.offlineCandidates()) { try await client.content(of: $0) }
+        let candidates = library.offlineCandidates()
+        let epoch = library.epoch
+        await file.download(candidates) { try await client.content(of: $0) }
+        await file.downloadFullText(candidates, epoch: epoch) { try await client.cachedFullText(of: $0) }
+    }
+
+    func setAlwaysFetchFullText(_ enabled: Bool, for id: String) {
+        library.setAlwaysFetchFullText(enabled, for: id)
+        scheduleSave()
+        scheduleSend()
+    }
+
+    var supportsFullText: Bool {
+        #if DEBUG
+            if isDemo { return ProcessInfo.processInfo.arguments.contains("-demo-full-text") }
+        #endif
+        return client != nil
+    }
+
+    func savedFullText(of article: Article) async -> FullText? {
+        guard !isDemo else { return nil }
+        return await file.fullText(of: article, epoch: library.epoch)
+    }
+
+    func fullText(of article: Article, cacheOnly: Bool, refresh: Bool) async throws -> FullText {
+        #if DEBUG
+            if isDemo && supportsFullText {
+                if refresh { throw FeedError.server("The publisher is offline.") }
+                return FullText(html: "<p>The rest of the story</p>" + DemoData.content, version: "demo", extractedAt: 1)
+            }
+        #endif
+        guard let client else { throw FeedError.unreachable }
+        let epoch = library.epoch
+        let text: FullText
+        if cacheOnly {
+            text = try await client.cachedFullText(of: article.id)
+        } else {
+            text = try await client.loadFullText(of: article.id, refresh: refresh)
+        }
+        try Task.checkCancellation()
+        guard connection == client.connection, epoch == library.epoch,
+            library.articles[article.id]?.link == article.link else { throw CancellationError() }
+        return try await file.saveFullText(text, of: article, epoch: epoch)
     }
 
     func content(of articleId: String) async throws -> String {

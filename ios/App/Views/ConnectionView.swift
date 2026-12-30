@@ -30,8 +30,8 @@ struct ConnectionView: View {
                     )
                 }
             }
-            if !isSetup, !model.library.pending.isEmpty {
-                Text("\(model.library.pending.count) changes haven’t been sent yet. They are lost if you move to a different server.")
+            if !isSetup, model.library.pendingChangeCount > 0 {
+                Text("\(model.library.pendingChangeCount) changes haven’t been sent yet. They are lost if you move to a different server.")
                     .font(.footnote)
             }
             Section {
@@ -66,7 +66,7 @@ struct ConnectionView: View {
     }
 
     private var disconnectMessage: String {
-        let waiting = model.library.pending.count
+        let waiting = model.library.pendingChangeCount
         let base = "Downloaded articles are removed from this device. The server keeps your feeds and reading state."
         return waiting == 0 ? base : "\(base) \(waiting) changes that haven’t been sent yet will be lost."
     }

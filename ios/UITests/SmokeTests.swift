@@ -69,6 +69,25 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].waitForNonExistence(timeout: 5))
     }
 
+    func testFullArticleKeepsTheFeedTextAndSurvivesFailedRefresh() {
+        let app = launch("-startPage", "today", "-demo-full-text")
+        openFirstArticle(in: app)
+        let load = app.buttons["Load Full Article"].firstMatch
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        load.tap()
+        let extra = app.webViews.staticTexts["The rest of the story"].firstMatch
+        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        keepScreenshot("full-article")
+        app.buttons["Show Feed Text"].firstMatch.tap()
+        XCTAssertTrue(extra.waitForNonExistence(timeout: 5))
+        app.buttons["Show Full Article"].firstMatch.tap()
+        XCTAssertTrue(extra.waitForExistence(timeout: 5))
+        app.buttons["Full Article Options"].firstMatch.tap()
+        app.buttons["Refresh Full Article"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["The publisher is offline."].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(extra.exists)
+    }
+
     func testTodayMarkReadOffersShownAndAllUnreadCounts() {
         let app = launch(layout: "titles", "-startPage", "today", "-markOnScroll", "NO")
         let menu = app.navigationBars["Today"].buttons["Mark as Read"]

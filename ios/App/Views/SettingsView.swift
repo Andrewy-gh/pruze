@@ -68,8 +68,8 @@ struct SettingsView: View {
                 if let date = model.lastSyncedAt {
                     LabeledContent("Last Synced") { Text(date, style: .time) }
                 }
-                if !model.library.pending.isEmpty {
-                    LabeledContent("Changes Waiting to Send", value: model.library.pending.count, format: .number)
+                if model.library.pendingChangeCount > 0 {
+                    LabeledContent("Changes Waiting to Send", value: model.library.pendingChangeCount, format: .number)
                 }
                 if model.refusedChanges > 0 {
                     LabeledContent("Changes the Server Refused", value: model.refusedChanges, format: .number)

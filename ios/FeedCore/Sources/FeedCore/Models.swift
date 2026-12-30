@@ -17,6 +17,7 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
     public let folders: [String]
     public var xmlUrl: String
     public var htmlUrl: String
+    public var alwaysFetchFullText: Bool
     /// Why the last fetch failed, or empty when it worked.
     public var error: String
     /// When the feed last answered properly, or zero for never. Older servers don't say.
@@ -24,7 +25,7 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
 
     public init(
         id: String, title: String, folder: String, xmlUrl: String, htmlUrl: String, error: String = "",
-        updatedAt: Milliseconds? = nil, folders: [String] = []
+        updatedAt: Milliseconds? = nil, folders: [String] = [], alwaysFetchFullText: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -36,6 +37,7 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
         self.htmlUrl = htmlUrl
         self.error = error
         self.updatedAt = updatedAt
+        self.alwaysFetchFullText = alwaysFetchFullText
     }
 
     public init(from decoder: Decoder) throws {
@@ -45,7 +47,8 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
             folder: values.decode(String.self, forKey: .folder), xmlUrl: values.decode(String.self, forKey: .xmlUrl),
             htmlUrl: values.decode(String.self, forKey: .htmlUrl), error: values.decode(String.self, forKey: .error),
             updatedAt: values.decodeIfPresent(Milliseconds.self, forKey: .updatedAt),
-            folders: values.decodeIfPresent([String].self, forKey: .folders) ?? [])
+            folders: values.decodeIfPresent([String].self, forKey: .folders) ?? [],
+            alwaysFetchFullText: values.decodeIfPresent(Bool.self, forKey: .alwaysFetchFullText) ?? false)
     }
 
     public var host: String {
@@ -64,6 +67,18 @@ public struct Board: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+public struct FullText: Codable, Equatable, Sendable {
+    public let html: String
+    public let version: String
+    public let extractedAt: Milliseconds
+
+    public init(html: String, version: String, extractedAt: Milliseconds) {
+        self.html = html
+        self.version = version
+        self.extractedAt = extractedAt
+    }
+}
+
 public struct Article: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var subscriptionId: String
@@ -75,6 +90,8 @@ public struct Article: Codable, Hashable, Identifiable, Sendable {
     public var image: String
     /// Changes when the publisher edits the text, so a downloaded copy is known to be old.
     public var contentVersion: String?
+    /// Independent of the original feed body. Missing on older servers.
+    public var fullTextVersion: String?
     /// Zero when the publisher gave no date.
     public var timestamp: Milliseconds
     public var isBackfill: Bool
