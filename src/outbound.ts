@@ -36,9 +36,8 @@ export interface OutboundOptions {
   allowPrivateHosts?: Iterable<string>;
   onlyIpv4?: boolean;
   decodeCompression?: boolean;
-  decodeGzipFile?: boolean;
   allowedProtocols?: readonly string[];
-  validateHeaders?: (status: number, headers: IncomingMessage["headers"]) => void;
+  validateHeaders?: (status: number, headers: IncomingMessage["headers"], url: URL) => "gzip" | void;
   send?: OutboundSend;
   resolve?: OutboundResolve;
 }
@@ -275,7 +274,7 @@ export async function outboundRequest(link: string, options: OutboundOptions): P
         continue;
       }
 
-      options.validateHeaders?.(status, response.headers);
+      const fileEncoding = options.validateHeaders?.(status, response.headers, url);
 
       if (status === 204 || status === 304) {
         return {
@@ -296,10 +295,7 @@ export async function outboundRequest(link: string, options: OutboundOptions): P
         let encoding = typeof response.headers["content-encoding"] === "string"
           ? response.headers["content-encoding"].trim().toLowerCase()
           : "";
-        if (options.decodeGzipFile && (!encoding || encoding === "identity") &&
-            /^application\/(?:x-)?gzip\s*(?:;|$)/i.test(response.headers["content-type"] || "")) {
-          encoding = "gzip";
-        }
+        if (fileEncoding && (!encoding || encoding === "identity")) encoding = fileEncoding;
         if (decodeCompression && (encoding === "gzip" || encoding === "x-gzip" || encoding === "deflate")) {
           const decoder = encoding === "deflate" ? createInflate() : createGunzip();
           const onAbort = () => {

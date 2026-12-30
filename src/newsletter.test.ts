@@ -28,3 +28,20 @@ test("scoped, revocable inbox renders inert text and explicit links once", t => 
   store.unsubscribe(b.id);
   assert.equal(deliver(store,{...msg,address:b.address}),false);
 });
+
+test("image-only issues retain safe destinations without loading or storing the image", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const { address, id } = inbox(store, "Digest", "News");
+  const image = '<img src="https://pixel.test/id" alt="Read the story">';
+  const message = { address, from: "Editor", date: new Date().toISOString() };
+  assert.equal(deliver(store, { ...message, html: image }), false);
+  assert.equal(deliver(store, { ...message, html: '<a href="javascript:bad()">' + image + '</a>' }), false);
+  assert.ok(deliver(store, { ...message, html: '<a href="https://example.test/news">' + image + '</a>' }));
+  const [issue] = store.articles(id);
+  assert.equal(issue.summary, "Read the story");
+  assert.match(issue.contentHtml, /href="https:\/\/example.test\/news".*Read the story/);
+  assert.doesNotMatch(issue.contentHtml, /pixel|<img/);
+  assert.ok(deliver(store, { ...message, html: '<a href="https://example.test/news"><img src="/pixel"></a>' }));
+  assert.ok(store.articles(id).some(article => article.summary === "example.test"));
+});

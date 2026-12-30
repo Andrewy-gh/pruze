@@ -42,8 +42,7 @@ export async function download(
       maxBytes,
       allowNonStandardPort: false,
       decodeCompression: site,
-      decodeGzipFile: site,
-      validateHeaders: (status, headers) => {
+      validateHeaders: (status, headers, finalUrl) => {
         if (status === 401 || status === 402 || status === 403) throw new ExtractionError("restricted");
         if (status !== 200) throw new ExtractionError("fetch_failed");
         const encoding = headers["content-encoding"];
@@ -52,8 +51,13 @@ export async function download(
           throw new ExtractionError("fetch_failed");
         }
         const type = typeof headers["content-type"] === "string" ? headers["content-type"] : "";
+        const mime = type.split(";")[0].trim().toLowerCase();
+        if (site && (mime === "application/gzip" || mime === "application/x-gzip" ||
+            (mime === "application/octet-stream" && /\.xml\.gz$/i.test(finalUrl.pathname)))) {
+          return "gzip";
+        }
         if (
-          !(site && /^(?:application\/(?:feed\+json|json|xml|(?:x-)?gzip)|text\/xml)\s*(;|$)/i.test(type)) &&
+          !(site && /^(?:application\/(?:feed\+json|json|xml)|text\/xml)\s*(;|$)/i.test(type)) &&
           !/^text\/html\s*(;|$)/i.test(type)
         ) {
           throw new ExtractionError("non_html");
