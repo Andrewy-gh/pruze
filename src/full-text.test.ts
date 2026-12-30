@@ -105,10 +105,11 @@ test("normalizes table spans using HTML cell properties", async () => {
 
 test("site previews decode gzip sitemap files and HTTP encoding within the byte cap", async () => {
   const xml = "<urlset><url><loc>https://example.org/story</loc></url></urlset>";
-  for (const headers of [
+  const cases: Record<string, string>[] = [
     { "content-type": "application/gzip" },
     { "content-type": "application/xml", "content-encoding": "gzip" }
-  ]) {
+  ];
+  for (const headers of cases) {
     const file = await download(url, signal, async () => response(200, headers, gzipSync(xml)), resolve, true);
     assert.equal(file.bytes.toString(), xml);
   }
