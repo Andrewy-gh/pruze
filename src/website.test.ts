@@ -187,3 +187,20 @@ test("sitemap index offers HTTP children without following them automatically", 
     "<sitemap><loc>file:///hidden</loc></sitemap></sitemapindex>";
   assert.deepEqual(extractSite(xml, { ...rule, selector: "" }).sitemaps, [rule.url + "news.xml"]);
 });
+
+test("equivalent home URLs restore a deleted repaired source and reading state", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const id = followSite(store, rule, extractSite(page('<a href="/a">A</a>'), rule), "News");
+  const fixed = { ...rule, selector: "#other" };
+  const updated = extractSite('<main id="other"><a href="/a">A</a></main>', fixed);
+  repairSite(store, id, fixed, updated);
+  const articleId = store.articles(id)[0].id;
+  store.apply([{ kind: "read", value: true, at: Date.now(), id: "read", articleId }]);
+  store.unsubscribe(id);
+  const bare = { ...fixed, url: "https://example.test" };
+  assert.equal(followSite(store, bare, updated, "News"), id);
+  assert.equal(followSite(store, fixed, updated, "News"), id);
+  assert.equal(store.article(articleId)?.isRead, true);
+  assert.equal(store.subscriptions().length, 1);
+});

@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
@@ -100,4 +101,18 @@ test("normalizes table spans using HTML cell properties", async () => {
     <tr><td>Second</td><td>Third</td></tr></table></article>`);
   assert.match(html, /<th rowspan="2">Label/);
   assert.match(html, /<td colspan="2">First/);
+});
+
+test("site previews decode gzip sitemap files and HTTP encoding within the byte cap", async () => {
+  const xml = "<urlset><url><loc>https://example.org/story</loc></url></urlset>";
+  for (const headers of [
+    { "content-type": "application/gzip" },
+    { "content-type": "application/xml", "content-encoding": "gzip" }
+  ]) {
+    const file = await download(url, signal, async () => response(200, headers, gzipSync(xml)), resolve, true);
+    assert.equal(file.bytes.toString(), xml);
+  }
+  await assert.rejects(download(url, signal, async () =>
+    response(200, { "content-type": "application/gzip" }, gzipSync(Buffer.alloc(2097153))), resolve, true),
+    { code: "too_large" });
 });

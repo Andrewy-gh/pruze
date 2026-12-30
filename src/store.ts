@@ -384,6 +384,15 @@ export class Store {
     ).map(toSubscription);
   }
 
+  // Prefer active rules, then allow a re-follow to restore a deleted site's history.
+  websiteSources(includeDeleted: boolean) {
+    return this.db.prepare(
+      `SELECT id, xml_url AS xmlUrl FROM subscriptions
+       WHERE kind IN ('website', 'monitor') AND (deleted = 0 OR ?)
+       ORDER BY deleted, rowid`
+    ).all(Number(includeDeleted)) as { id: string; xmlUrl: string }[];
+  }
+
   subscription(id: string): StoredSubscription | null {
     const row = this.db
       .prepare(`SELECT s.*, ${folderColumns} FROM subscriptions s WHERE id = ? AND deleted = 0`)

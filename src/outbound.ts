@@ -23,7 +23,8 @@ export type OutboundSend = (
   url: URL,
   address: string,
   headers: Record<string, string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  connected?: () => void
 ) => Promise<IncomingMessage>;
 
 export interface OutboundOptions {
@@ -35,6 +36,7 @@ export interface OutboundOptions {
   allowPrivateHosts?: Iterable<string>;
   onlyIpv4?: boolean;
   decodeCompression?: boolean;
+  decodeGzipFile?: boolean;
   allowedProtocols?: readonly string[];
   validateHeaders?: (status: number, headers: IncomingMessage["headers"]) => void;
   send?: OutboundSend;
@@ -113,7 +115,8 @@ export function defaultSend(
   url: URL,
   address: string,
   headers: Record<string, string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  connected?: () => void
 ): Promise<IncomingMessage> {
   // Pin the socket to the verified address while preserving hostname for TLS SNI and Host header.
   const get = url.protocol === "https:" ? httpsGet : httpGet;
@@ -129,6 +132,11 @@ export function defaultSend(
       },
       resolve
     );
+    if (connected) {
+      req.once("socket", socket => {
+        socket.once(url.protocol === "https:" ? "secureConnect" : "connect", connected);
+      });
+    }
     req.once("upgrade", (_res, socket) => {
       socket.destroy();
       reject(new Error("HTTP protocol upgrades are not supported."));
@@ -239,7 +247,7 @@ export async function outboundRequest(link: string, options: OutboundOptions): P
         attemptSignal = AbortSignal.any([signal, connectController.signal]);
       }
       try {
-        response = await send(url, candidate.address, headers, attemptSignal);
+        response = await send(url, candidate.address, headers, attemptSignal, () => clearTimeout(connectTimer));
         if (connectTimer) clearTimeout(connectTimer);
         break;
       } catch (error) {
@@ -285,9 +293,13 @@ export async function outboundRequest(link: string, options: OutboundOptions): P
 
       let bytes: Buffer;
       try {
-        const encoding = typeof response.headers["content-encoding"] === "string"
+        let encoding = typeof response.headers["content-encoding"] === "string"
           ? response.headers["content-encoding"].trim().toLowerCase()
           : "";
+        if (options.decodeGzipFile && (!encoding || encoding === "identity") &&
+            /^application\/(?:x-)?gzip\s*(?:;|$)/i.test(response.headers["content-type"] || "")) {
+          encoding = "gzip";
+        }
         if (decodeCompression && (encoding === "gzip" || encoding === "x-gzip" || encoding === "deflate")) {
           const decoder = encoding === "deflate" ? createInflate() : createGunzip();
           const onAbort = () => {

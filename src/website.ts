@@ -132,21 +132,28 @@ export function saveSite(
   store.recordFetch(sub.id, {});
 }
 
-function matchingSite(store: Store, rule: Rule) {
-  return store.subscriptions().find(sub => {
-    if (sub.kind !== "website" && sub.kind !== "monitor") return false;
+function canonicalUrl(value: string) {
+  const url = new URL(value);
+  url.hash = "";
+  return url.href;
+}
+
+function matchingSite(store: Store, rule: Rule, includeDeleted = false) {
+  const url = canonicalUrl(rule.url);
+  return store.websiteSources(includeDeleted).find(sub => {
     const current = store.site(sub.id);
-    return current?.url === rule.url && current.selector === rule.selector && current.monitor === rule.monitor;
+    return current && canonicalUrl(current.url) === url && current.selector === rule.selector && current.monitor === rule.monitor;
   });
 }
 
 export function followSite(store: Store, rule: Rule, result: ReturnType<typeof extractSite>, folder: string) {
   if (!result.entries.length) throw new Error("Choose an area with content.");
   // Repair changes the selector, but keeps the original ID and its reading state.
-  const existing = matchingSite(store, rule);
+  rule = { url: canonicalUrl(rule.url), selector: rule.selector, monitor: rule.monitor };
+  const existing = matchingSite(store, rule, true);
   let xmlUrl = existing?.xmlUrl ?? "https://generated.invalid/" + digest(JSON.stringify(rule));
   // The original selector may now refer to a different section.
-  while (!existing && store.subscription(subscriptionId(xmlUrl))) {
+  while (!existing && store.site(subscriptionId(xmlUrl))) {
     xmlUrl = "https://generated.invalid/" + digest(xmlUrl);
   }
   const id = subscriptionId(xmlUrl);
@@ -167,7 +174,7 @@ export function alerts(store: Store) {
 export function repairSite(store: Store, id: string, rule: Rule, page: ReturnType<typeof extractSite>) {
   const site = store.site(id);
   const sub = store.subscription(id);
-  if (!site || !sub || site.url !== rule.url || site.monitor !== rule.monitor) throw new Error("Unknown website");
+  if (!site || !sub || canonicalUrl(site.url) !== canonicalUrl(rule.url) || site.monitor !== rule.monitor) throw new Error("Unknown website");
   const other = matchingSite(store, rule);
   if (other && other.id !== id) throw new Error("Already following this area.");
   saveSite(store, sub, rule, page, true);

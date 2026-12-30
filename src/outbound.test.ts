@@ -163,3 +163,19 @@ test("enforces abort deadline during DNS lookup and allows dual-stack hosts for 
   assert.equal(notMod.status, 304);
   assert.equal(notMod.bytes.length, 0);
 });
+
+test("connected addresses may wait for headers beyond the fallback timer", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const result = await outboundRequest("https://example.org/feed", {
+    signal: new AbortController().signal,
+    resolve: async () => [{ address: "93.184.216.34", family: 4 }, { address: "93.184.216.35", family: 4 }],
+    send: async (_url, address, _headers, signal, connected) => {
+      assert.equal(address, "93.184.216.34");
+      connected!();
+      t.mock.timers.tick(5000);
+      assert.equal(signal.aborted, false);
+      return response(200, {}, Buffer.from("feed"));
+    }
+  });
+  assert.equal(result.bytes.toString(), "feed");
+});

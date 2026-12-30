@@ -21,8 +21,8 @@ const HEADERS = {
   "Accept-Encoding": "identity"
 };
 
-function request(url: URL, address: string, signal: AbortSignal): Promise<IncomingMessage> {
-  return defaultSend(url, address, HEADERS, signal);
+function request(url: URL, address: string, signal: AbortSignal, connected?: () => void): Promise<IncomingMessage> {
+  return defaultSend(url, address, HEADERS, signal, connected);
 }
 
 const maxBytes = 2 * 1024 * 1024;
@@ -41,22 +41,25 @@ export async function download(
       maxRedirects: 3,
       maxBytes,
       allowNonStandardPort: false,
+      decodeCompression: site,
+      decodeGzipFile: site,
       validateHeaders: (status, headers) => {
         if (status === 401 || status === 402 || status === 403) throw new ExtractionError("restricted");
         if (status !== 200) throw new ExtractionError("fetch_failed");
         const encoding = headers["content-encoding"];
-        if (typeof encoding === "string" && encoding.toLowerCase() !== "identity") {
+        if (typeof encoding === "string" && encoding.trim().toLowerCase() !== "identity" &&
+            !(site && /^(?:x-)?gzip$/i.test(encoding.trim()))) {
           throw new ExtractionError("fetch_failed");
         }
         const type = typeof headers["content-type"] === "string" ? headers["content-type"] : "";
         if (
-          !(site && /^(?:application\/(?:feed\+json|json|xml)|text\/xml)\s*(;|$)/i.test(type)) &&
+          !(site && /^(?:application\/(?:feed\+json|json|xml|(?:x-)?gzip)|text\/xml)\s*(;|$)/i.test(type)) &&
           !/^text\/html\s*(;|$)/i.test(type)
         ) {
           throw new ExtractionError("non_html");
         }
       },
-      send: (url, address, _headers, reqSignal) => send(url, address, reqSignal),
+      send: (url, address, _headers, reqSignal, connected) => send(url, address, reqSignal, connected),
       resolve
     });
   } catch (error) {
