@@ -28,7 +28,9 @@ function show(dialog: HTMLDialogElement) {
 }
 
 const panelState = createDialogController((busy) => {
-  close.disabled = preview.disabled = busy;
+  close.disabled = preview.disabled = areas.disabled = busy;
+  address.disabled = folder.disabled = monitor.disabled = busy || Boolean(repair);
+  for (const button of output.querySelectorAll("button")) button.disabled = busy;
 });
 
 close.onclick = () => {
@@ -98,7 +100,9 @@ address.oninput = () => {
 };
 areas.onchange = monitor.onchange = () => output.replaceChildren();
 
-preview.onclick = async () => {
+preview.onclick = () => { void previewPage(); };
+
+async function previewPage(skipDiscovery = false) {
   const rule = { url: address.value.trim(), selector: areas.value, monitor: monitor.checked };
   output.textContent = "Looking for feeds…";
   const token = panelState.begin();
@@ -108,7 +112,7 @@ preview.onclick = async () => {
   try {
     if (!rule.url) throw new Error("Enter a website address.");
     if (!rule.url.includes("://")) rule.url = "https://" + rule.url;
-    if (!target && !rule.selector && !rule.monitor) {
+    if (!skipDiscovery && !target && !rule.selector && !rule.monitor) {
       const response = await fetch("/api/discover?url=" + encodeURIComponent(rule.url));
       const data = await response.json();
       if (!panelState.isCurrent(token)) return;
@@ -118,6 +122,7 @@ preview.onclick = async () => {
         for (const feed of data.feeds) {
           action(output, "Follow " + feed.title + " · " + feed.xmlUrl, () => follow("subscriptions", feed));
         }
+        action(output, "Choose a page area", () => previewPage(true));
         return;
       }
     }
@@ -127,6 +132,17 @@ preview.onclick = async () => {
     for (const area of page.areas) areas.add(new Option(area.sample, area.selector));
     areas.value = rule.selector;
     output.textContent = page.entries.length ? page.title : "Select a page area above and preview again.";
+    if (!target && !page.entries.length && page.sitemaps?.length) {
+      output.textContent = "Choose a sitemap to preview.";
+      for (const url of page.sitemaps) {
+        action(output, url, () => {
+          address.value = url;
+          areas.length = 1;
+          return previewPage(true);
+        });
+      }
+      return;
+    }
     for (const item of page.entries) {
       const row = document.createElement("p");
       row.textContent = item.title + " · " + item.link;
@@ -143,7 +159,7 @@ preview.onclick = async () => {
       address.disabled = monitor.disabled = Boolean(repair);
     }
   }
-};
+}
 
 async function follow(path: string, body: object) {
   if (reloading) return;
@@ -171,7 +187,7 @@ action(nav, "Newsletter inbox", async () => {
   const closeInbox = action(dialog, "Close", () => {
     inboxState.invalidate();
     dialog.remove();
-    location.reload();
+    if (created) location.reload();
   });
   const inboxState = createDialogController((busy) => {
     closeInbox.disabled = busy;

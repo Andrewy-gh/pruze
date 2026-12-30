@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import { accessIssue } from "./access.js";
 import { JSDOM } from "jsdom";
 import { download } from "./full-text.js";
@@ -46,7 +47,14 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
     parseHtmlArticleList(doc, root, Boolean(rule.selector), add);
   }
 
+  const sitemaps: string[] = [];
+  for (const loc of doc.querySelectorAll("sitemapindex > sitemap > loc")) {
+    const url = URL.parse(loc.textContent.trim(), rule.url);
+    if (url && /^https?:$/.test(url.protocol) && !url.username && !url.password) sitemaps.push(url.href);
+    if (sitemaps.length === 100) break;
+  }
   return {
+    sitemaps,
     entries: [...entries.values()],
     areas,
     fingerprint,
@@ -56,7 +64,27 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
 
 export async function preview(rule: Rule) {
   const page = await download(rule.url, AbortSignal.timeout(12000), undefined, undefined, true);
-  return extractSite(page.bytes, { ...rule, url: page.url }, page.type);
+  return parseSitePage(page.bytes, { ...rule, url: page.url }, page.type);
+}
+
+// Bound publisher-controlled DOM work independently of the download deadline.
+export async function parseSitePage(bytes: Buffer, rule: Rule, type: string, timeoutMs = 12000) {
+  const worker = new Worker(new URL("./website-worker.js", import.meta.url), {
+    workerData: { bytes, rule, type },
+    resourceLimits: { maxOldGenerationSizeMb: 128 }
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<ReturnType<typeof extractSite>>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("Website processing timed out.")), timeoutMs);
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", () => reject(new Error("Website processing stopped.")));
+    });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
 }
 
 export function saveSite(
@@ -74,7 +102,7 @@ export function saveSite(
   if (!rule.monitor || (previous && changed)) {
     store.saveArticles(
       sub,
-      result.entries.map(({ title, link, key: identity, body }) => {
+      result.entries.map(({ title, link, key: identity, body, published }) => {
         const key = rule.monitor ? "change:" + version : identity || link;
         return {
           id: digest(sub.id + ":" + key),
@@ -92,8 +120,8 @@ export function saveSite(
             ? "<p>" + body.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</p>"
             : "",
           image: "",
-          date: now,
-          timestamp: Date.now(),
+          date: published || now,
+          timestamp: Date.parse(published || now),
           fetchedAt: now,
           isBackfill: false
         };
@@ -104,9 +132,23 @@ export function saveSite(
   store.recordFetch(sub.id, {});
 }
 
+function matchingSite(store: Store, rule: Rule) {
+  return store.subscriptions().find(sub => {
+    if (sub.kind !== "website" && sub.kind !== "monitor") return false;
+    const current = store.site(sub.id);
+    return current?.url === rule.url && current.selector === rule.selector && current.monitor === rule.monitor;
+  });
+}
+
 export function followSite(store: Store, rule: Rule, result: ReturnType<typeof extractSite>, folder: string) {
   if (!result.entries.length) throw new Error("Choose an area with content.");
-  const xmlUrl = "https://generated.invalid/" + digest(JSON.stringify(rule));
+  // Repair changes the selector, but keeps the original ID and its reading state.
+  const existing = matchingSite(store, rule);
+  let xmlUrl = existing?.xmlUrl ?? "https://generated.invalid/" + digest(JSON.stringify(rule));
+  // The original selector may now refer to a different section.
+  while (!existing && store.subscription(subscriptionId(xmlUrl))) {
+    xmlUrl = "https://generated.invalid/" + digest(xmlUrl);
+  }
   const id = subscriptionId(xmlUrl);
   store.subscribe([{ id, title: result.title, xmlUrl, htmlUrl: rule.url, folder, kind: rule.monitor ? "monitor" : "website" }]);
   saveSite(store, store.subscription(id)!, rule, result);
@@ -126,6 +168,8 @@ export function repairSite(store: Store, id: string, rule: Rule, page: ReturnTyp
   const site = store.site(id);
   const sub = store.subscription(id);
   if (!site || !sub || site.url !== rule.url || site.monitor !== rule.monitor) throw new Error("Unknown website");
+  const other = matchingSite(store, rule);
+  if (other && other.id !== id) throw new Error("Already following this area.");
   saveSite(store, sub, rule, page, true);
   return id;
 }

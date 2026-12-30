@@ -11,7 +11,7 @@ const host = process.env.HOST || "127.0.0.1";
 const token = process.env.PRUZE_TOKEN || undefined;
 const databasePath = process.env.PRUZE_DB || join(root, "data", "pruze.db");
 const importOpmlPath = process.env.FEEDLY_IMPORT_OPML || process.env.PRUZE_IMPORT || "";
-const refreshMinutes = Number.parseInt(process.env.REFRESH_MINUTES || "30", 10);
+const refreshMinutes = Number(process.env.REFRESH_MINUTES || 30);
 
 if (!["127.0.0.1", "::1", "localhost"].includes(host) && !token) {
   console.error(

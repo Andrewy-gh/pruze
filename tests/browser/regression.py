@@ -85,12 +85,22 @@ def run_viewport(browser, width: int):
             assert page.get_by_text("Follow Stale").count() == 0
             page.locator("input[type=url]").fill("https://fixture.test")
 
+            page.route("**/api/discover?*", lambda route: route.fulfill(json={
+                "feeds": [{"title": "RSS", "xmlUrl": "https://fixture.test/feed"}]
+            }), times=1)
+
             # 2. Area selection, follow, redesign failure alert, and repair
             click("Preview")
+            click("Choose a page area")
             page.locator("dialog select").select_option("#old")
             click("Preview")
-            with page.expect_navigation():
+            page.get_by_role("button", name="Follow", exact=True).wait_for()
+            page.route("**/api/website", lambda route: pending.append(route), times=1)
+            with page.expect_request("**/api/website"):
                 click("Follow")
+            assert page.locator("dialog[open] input:enabled, dialog[open] select:enabled").count() == 0
+            with page.expect_navigation():
+                pending.pop().continue_()
             wait("Story")
             changed_file.touch()
             refresh()
@@ -106,7 +116,12 @@ def run_viewport(browser, width: int):
             print(f"[{width}px] follow, stale-cancel, refresh, repair passed")
 
             # 3. Newsletter inbox creation, Escape-during-save guard, address wrapping, dedupe, backfill, revocation
+            page.evaluate("window.readerMarker = true")
             click("Newsletter inbox")
+            page.keyboard.press("Escape")
+            page.locator(".newsletter-inbox").wait_for(state="detached")
+            click("Newsletter inbox")
+            assert page.evaluate("window.readerMarker")
             click("Create local test address")
             cancel = False
             assert page.request.get(url + "/api/newsletters").json() == []

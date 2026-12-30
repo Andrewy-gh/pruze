@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Store } from "./store.js";
-import { extractSite, followSite, saveSite } from "./website.js";
+import { extractSite, followSite, parseSitePage, saveSite } from "./website.js";
 
 const rule = { url: "https://example.test/", selector: "#posts", monitor: false };
 const page = (body: string, other = "") => "<main id=posts>" + body + "</main><aside>" + other + "</aside>";
@@ -142,4 +142,48 @@ test("monitor respects publisher charset", () => {
   const data = Buffer.from(page("Café"),"latin1");
   const result = extractSite(data,{...rule,monitor:true},"text/html; charset=windows-1252");
   assert.equal(result.entries[0].body,"Café");
+});
+
+test("website worker stops at its processing deadline", async () => {
+  await assert.rejects(parseSitePage(Buffer.from(page("Test")), rule, "text/html", 1), /timed out/);
+});
+
+test("JSON Feed publication time determines archive status", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const feed = { ...rule, selector: "" };
+  const published = "2020-01-01T12:00:00.000Z";
+  const items = [{ id: "old", url: "/old", date_published: published },
+    { id: "new", content_text: "New", date_published: "unknown" }];
+  const id = followSite(store, feed, extractSite(JSON.stringify({ items }), feed), "News");
+  const [recent, archived] = store.articles(id);
+  assert.equal(archived.date, published);
+  assert.equal(archived.isBackfill, true);
+  assert.equal(recent.isBackfill, false);
+});
+
+test("following a repaired rule merges folders and leaves the original selector available", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const original = extractSite(page('<a href="/first">First</a>'), rule);
+  const id = followSite(store, rule, original, "News");
+  const fixed = { ...rule, selector: "#other" };
+  const updated = extractSite('<main id="other"><a href="/next">Next</a></main>', fixed);
+  repairSite(store, id, fixed, updated);
+  assert.equal(followSite(store, fixed, updated, "Reading"), id);
+  assert.deepEqual(store.subscription(id)?.folders, ["News", "Reading"]);
+  assert.notEqual(followSite(store, rule, original, "News"), id);
+  assert.equal(store.site(id)?.selector, "#other");
+});
+
+test("duplicate publisher IDs never select the wrong page area", () => {
+  const html = page("One") + page("Two");
+  assert.equal(extractSite(html, { ...rule, monitor: true }).entries.length, 0);
+  assert.ok(extractSite(html, rule).areas.every(area => area.selector !== "#posts"));
+});
+
+test("sitemap index offers HTTP children without following them automatically", () => {
+  const xml = "<sitemapindex><sitemap><loc>https://example.test/news.xml</loc></sitemap>" +
+    "<sitemap><loc>file:///hidden</loc></sitemap></sitemapindex>";
+  assert.deepEqual(extractSite(xml, { ...rule, selector: "" }).sitemaps, [rule.url + "news.xml"]);
 });

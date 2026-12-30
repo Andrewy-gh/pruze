@@ -1,16 +1,16 @@
 import { JSDOM } from "jsdom";
 
 export type Rule = { url: string; selector: string; monitor: boolean };
-export type Entry = { title: string; link: string; key?: string; body?: string };
+export type Entry = { title: string; link: string; key?: string; body?: string; published?: string };
 
 export const elementLabel = (node: Element) => (node.textContent || "").replace(/\s+/g, " ").trim();
 
 export function createEntryCollector(baseUrl: string) {
   const entries = new Map<string, Entry>();
-  function add(href: unknown, title: unknown, key?: string, body?: string) {
+  function add(href: unknown, title: unknown, key?: string, body?: string, published?: string) {
     if (entries.size >= 100) return;
     if (!href && key && body) {
-      entries.set(key, { key, link: "", title: String(title || body).slice(0, 300), body });
+      entries.set(key, { key, published, link: "", title: String(title || body).slice(0, 300), body });
       return;
     }
     if (!href || typeof href !== "string") return;
@@ -19,6 +19,7 @@ export function createEntryCollector(baseUrl: string) {
     entries.set(key || url.href, {
       key,
       body,
+      published,
       link: url.href,
       title: String(title || url.pathname).slice(0, 300)
     });
@@ -41,7 +42,9 @@ export function parseJsonFeed(raw: string, entries: Map<string, Entry>, add: Add
     }
     const id = typeof item.id === "number" ? String(item.id) : item.id;
     const key = typeof id === "string" && id ? "json:" + id : undefined;
-    add(item.url || item.external_url, item.title, key, typeof body === "string" ? body : undefined);
+    const time = typeof item.date_published === "string" ? Date.parse(item.date_published) : NaN;
+    const published = Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+    add(item.url || item.external_url, item.title, key, typeof body === "string" ? body : undefined, published);
   }
 }
 

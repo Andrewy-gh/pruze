@@ -19,6 +19,8 @@ export function discoverAreas(doc: Document, savedSelector: string): { areas: Pa
 
   // Do not offer indistinguishable sibling regions: a positional selector can
   // silently switch to another topic when a publisher reorders the page.
+  const idCounts = new Map<string, number>();
+  for (const el of doc.querySelectorAll("[id]")) idCounts.set(el.id, (idCounts.get(el.id) || 0) + 1);
   const signatures = new WeakMap<Element, string>();
   const counts = new WeakMap<Element, Map<string, number>>();
 
@@ -42,7 +44,7 @@ export function discoverAreas(doc: Document, savedSelector: string): { areas: Pa
     if (areas.length >= 80 && (!savedSelector || root)) break;
     const parts: string[] = [];
     for (let el: Element | null = node; el && el !== doc.body; el = el.parentElement) {
-      if (el.id && /^[a-zA-Z][\w-]*$/.test(el.id)) {
+      if (idCounts.get(el.id) === 1 && /^[a-zA-Z][\w-]*$/.test(el.id)) {
         parts.unshift("#" + el.id);
         break;
       }
