@@ -1,16 +1,16 @@
 import { JSDOM } from "jsdom";
 
 export type Rule = { url: string; selector: string; monitor: boolean };
-export type Entry = { title: string; link: string; key?: string; body?: string; published?: string };
+export type Entry = { title: string; link: string; key?: string; body?: string; published?: string; linksHtml?: string };
 
 export const elementLabel = (node: Element) => (node.textContent || "").replace(/\s+/g, " ").trim();
 
 export function createEntryCollector(baseUrl: string) {
   const entries = new Map<string, Entry>();
-  function add(href: unknown, title: unknown, key?: string, body?: string, published?: string) {
+  function add(href: unknown, title: unknown, key?: string, body?: string, published?: string, linksHtml?: string) {
     if (entries.size >= 100) return;
-    if (!href && key && body) {
-      entries.set(key, { key, published, link: "", title: String(title || body).slice(0, 300), body });
+    if (!href && key && (body || linksHtml)) {
+      entries.set(key, { key, published, linksHtml, link: "", title: String(title || body || "Linked story").slice(0, 300), body });
       return;
     }
     if (!href || typeof href !== "string") return;
@@ -30,21 +30,36 @@ export function createEntryCollector(baseUrl: string) {
 type AddEntry = ReturnType<typeof createEntryCollector>["add"];
 
 /** Parses JSON Feed documents (https://www.jsonfeed.org/). */
-export function parseJsonFeed(raw: string, entries: Map<string, Entry>, add: AddEntry): void {
+export function parseJsonFeed(raw: string, entries: Map<string, Entry>, add: AddEntry, baseUrl: string): void {
   const parsed = JSON.parse(raw) as { items?: Array<Record<string, unknown>> };
   for (const item of parsed.items || []) {
     if (!item || entries.size >= 100) break;
     let body = item.content_text;
-    if (typeof body !== "string" && typeof item.content_html === "string") {
+    const permalink = item.url || item.external_url;
+    let linksHtml = "";
+    if (typeof item.content_html === "string" && (!permalink || typeof body !== "string")) {
       const fragment = JSDOM.fragment(item.content_html);
       fragment.querySelectorAll("script,style,template").forEach((n) => n.remove());
-      body = fragment.textContent;
+      if (typeof body !== "string") body = fragment.textContent;
+      if (!permalink) {
+        // Rebuild links so no publisher attributes, images or scripts enter the reader.
+        for (const anchor of fragment.querySelectorAll("a[href]")) {
+          const href = anchor.getAttribute("href")?.trim();
+          const url = href && URL.parse(href, baseUrl);
+          if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) continue;
+          const link = fragment.ownerDocument.createElement("a");
+          link.href = url.href;
+          link.rel = "noreferrer noopener";
+          link.textContent = anchor.textContent?.trim() || url.hostname;
+          linksHtml += link.outerHTML + "<br>";
+        }
+      }
     }
     const id = typeof item.id === "number" ? String(item.id) : item.id;
     const key = typeof id === "string" && id ? "json:" + id : undefined;
     const time = typeof item.date_published === "string" ? Date.parse(item.date_published) : NaN;
     const published = Number.isFinite(time) ? new Date(time).toISOString() : undefined;
-    add(item.url || item.external_url, item.title, key, typeof body === "string" ? body : undefined, published);
+    add(permalink, item.title, key, typeof body === "string" ? body : undefined, published, linksHtml);
   }
 }
 

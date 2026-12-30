@@ -312,12 +312,13 @@ export class Store {
     this.db.close();
   }
 
-  site(id: string): (import("./website-parsers.js").Rule & { fingerprint: string; version: number; failures?: number }) | null {
+  site(id: string): (import("./website-parsers.js").Rule & { resolvedUrl?: string; fingerprint: string; version: number; failures?: number }) | null {
     const row = this.db
       .prepare("SELECT kind, source_config FROM subscriptions WHERE id = ?")
       .get(id) as Row | undefined;
     if (!row || (row.kind !== "website" && row.kind !== "monitor") || !row.source_config) return null;
     return JSON.parse(String(row.source_config)) as import("./website-parsers.js").Rule & {
+      resolvedUrl?: string;
       fingerprint: string;
       version: number;
       failures?: number;

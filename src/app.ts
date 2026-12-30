@@ -280,7 +280,7 @@ function renderDetail(): void {
   const saved = article.isSaved;
   const image = safeWebUrl(article.image);
   const link = safeWebUrl(article.link);
-  const mailLinks = article.link ? [] : Array.from(new DOMParser().parseFromString(article.contentHtml,"text/html").querySelectorAll("a[href]"))
+  const inlineLinks = article.link ? [] : Array.from(new DOMParser().parseFromString(article.contentHtml,"text/html").querySelectorAll("a[href]"))
     .filter(a => /^https?:\/\//i.test(a.getAttribute("href")!))
     .map(a => '<p><a target="_blank" rel="noreferrer noopener" href="' + escapeAttr(a.getAttribute("href")!) + '">' + escapeHtml(a.textContent || "") + '</a></p>');
   elements.articlePanel.innerHTML = `
@@ -293,7 +293,7 @@ function renderDetail(): void {
       </div>
       <h2>${escapeHtml(article.title)}</h2>
       ${paragraphs(article).map((text) => `<p>${escapeHtml(text)}</p>`).join("")}
-      ${mailLinks.join("")}
+      ${inlineLinks.join("")}
       <div class="detail-actions">
         ${link ? `<a class="primary-link" href="${escapeAttr(link)}" target="_blank" rel="noreferrer">Open original</a>` : escapeHtml(article.author) + " · " + escapeHtml(article.date)}
         <button class="secondary-button" type="button" data-save="${escapeAttr(article.id)}">
@@ -535,6 +535,7 @@ elements.markReadButton.addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (document.querySelector("dialog[open]:not(.mobile-reader)")) return;
   if (event.target instanceof Element && event.target.matches("input, textarea")) return;
 
   const articles = visibleArticles();

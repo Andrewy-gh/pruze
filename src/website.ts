@@ -27,7 +27,7 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
   if (accessIssue(doc)) throw new Error("Restricted page.");
 
   if (json) {
-    parseJsonFeed(text.toString(), entries, add);
+    parseJsonFeed(text.toString(), entries, add, rule.url);
   } else if (!rule.selector) {
     parseStructuredMetadata(doc, entries, add);
   }
@@ -54,6 +54,7 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
     if (sitemaps.length === 100) break;
   }
   return {
+    resolvedUrl: canonicalUrl(rule.url),
     sitemaps,
     entries: [...entries.values()],
     areas,
@@ -102,7 +103,7 @@ export function saveSite(
   if (!rule.monitor || (previous && changed)) {
     store.saveArticles(
       sub,
-      result.entries.map(({ title, link, key: identity, body, published }) => {
+      result.entries.map(({ title, link, key: identity, body, published, linksHtml = "" }) => {
         const key = rule.monitor ? "change:" + version : identity || link;
         return {
           id: digest(sub.id + ":" + key),
@@ -116,9 +117,9 @@ export function saveSite(
           link,
           author: "",
           summary: body?.slice(0, 300) || title,
-          contentHtml: body
+          contentHtml: (body
             ? "<p>" + body.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</p>"
-            : "",
+            : "") + linksHtml,
           image: "",
           date: published || now,
           timestamp: Date.parse(published || now),
@@ -128,7 +129,7 @@ export function saveSite(
       })
     );
   }
-  store.setSite(sub.id, { ...rule, failures: 0, fingerprint: result.fingerprint, version });
+  store.setSite(sub.id, { ...rule, resolvedUrl: result.resolvedUrl, failures: 0, fingerprint: result.fingerprint, version });
   store.recordFetch(sub.id, {});
 }
 
@@ -138,11 +139,13 @@ function canonicalUrl(value: string) {
   return url.href;
 }
 
-function matchingSite(store: Store, rule: Rule, includeDeleted = false) {
+function matchingSite(store: Store, rule: Rule, resolvedUrl: string, includeDeleted = false) {
   const url = canonicalUrl(rule.url);
   return store.websiteSources(includeDeleted).find(sub => {
     const current = store.site(sub.id);
-    return current && canonicalUrl(current.url) === url && current.selector === rule.selector && current.monitor === rule.monitor;
+    if (!current || current.selector !== rule.selector || current.monitor !== rule.monitor) return false;
+    const original = canonicalUrl(current.url);
+    return original === url || (current.resolvedUrl ?? original) === resolvedUrl;
   });
 }
 
@@ -150,7 +153,9 @@ export function followSite(store: Store, rule: Rule, result: ReturnType<typeof e
   if (!result.entries.length) throw new Error("Choose an area with content.");
   // Repair changes the selector, but keeps the original ID and its reading state.
   rule = { url: canonicalUrl(rule.url), selector: rule.selector, monitor: rule.monitor };
-  const existing = matchingSite(store, rule, true);
+  const existing = matchingSite(store, rule, result.resolvedUrl, true);
+  // An alias must not replace the established refresh URL.
+  if (existing) rule.url = store.site(existing.id)!.url;
   let xmlUrl = existing?.xmlUrl ?? "https://generated.invalid/" + digest(JSON.stringify(rule));
   // The original selector may now refer to a different section.
   while (!existing && store.site(subscriptionId(xmlUrl))) {
@@ -175,7 +180,7 @@ export function repairSite(store: Store, id: string, rule: Rule, page: ReturnTyp
   const site = store.site(id);
   const sub = store.subscription(id);
   if (!site || !sub || canonicalUrl(site.url) !== canonicalUrl(rule.url) || site.monitor !== rule.monitor) throw new Error("Unknown website");
-  const other = matchingSite(store, rule);
+  const other = matchingSite(store, rule, page.resolvedUrl);
   if (other && other.id !== id) throw new Error("Already following this area.");
   saveSite(store, sub, rule, page, true);
   return id;
