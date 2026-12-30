@@ -139,18 +139,20 @@ function canonicalUrl(value: string) {
   return url.href;
 }
 
-function matchingSite(store: Store, rule: Rule, resolvedUrl: string, includeDeleted = false) {
+function matchingSite(store: Store, rule: Rule, resolvedUrl?: string) {
   const url = canonicalUrl(rule.url);
-  const sources = store.websiteSources(includeDeleted);
+  const sources = store.websiteSources(resolvedUrl !== undefined);
   let alias: typeof sources[number] | undefined;
   for (const sub of sources) {
-    // Prefer active subscriptions over restoring a deleted one, then exact URLs.
-    if (sub.deleted && alias && !alias.deleted) return alias;
+    // Check all exact rules before falling back to an alias. Repair only checks exact rules.
     const current = store.site(sub.id);
     if (!current || current.selector !== rule.selector || current.monitor !== rule.monitor) continue;
     const original = canonicalUrl(current.url);
     if (original === url) return sub;
-    if ((current.resolvedUrl ?? original) === resolvedUrl) alias ??= sub;
+    if (!resolvedUrl) continue;
+    const destination = current.resolvedUrl ?? original;
+    const recovering = sub.deleted || sub.error;
+    if (destination === resolvedUrl || (recovering && destination === url)) alias ??= sub;
   }
   return alias;
 }
@@ -159,7 +161,7 @@ export function followSite(store: Store, rule: Rule, result: ReturnType<typeof e
   if (!result.entries.length) throw new Error("Choose an area with content.");
   // Repair changes the selector, but keeps the original ID and its reading state.
   rule = { url: canonicalUrl(rule.url), selector: rule.selector, monitor: rule.monitor };
-  const existing = matchingSite(store, rule, result.resolvedUrl, true);
+  const existing = matchingSite(store, rule, result.resolvedUrl);
   // Keep healthy refresh URLs. Re-following a failed or removed source can
   // recover it through the address that just completed a successful preview.
   if (existing && !existing.deleted && !existing.error) rule.url = store.site(existing.id)!.url;
@@ -187,7 +189,7 @@ export function repairSite(store: Store, id: string, rule: Rule, page: ReturnTyp
   const site = store.site(id);
   const sub = store.subscription(id);
   if (!site || !sub || canonicalUrl(site.url) !== canonicalUrl(rule.url) || site.monitor !== rule.monitor) throw new Error("Unknown website");
-  const other = matchingSite(store, rule, page.resolvedUrl);
+  const other = matchingSite(store, rule);
   if (other && other.id !== id) throw new Error("Already following this area.");
   saveSite(store, sub, rule, page, true);
   return id;

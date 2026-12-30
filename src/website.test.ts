@@ -257,3 +257,31 @@ test("an exact source takes priority over an earlier redirect alias", t => {
   assert.equal(followSite(store, rule, result, "Reading"), exact);
   assert.deepEqual(store.subscription(first)?.folders, ["Old"]);
 });
+
+test("separate alias histories can both be repaired and the exact deleted source restored", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const html = page('<a href="/a">A</a>');
+  const alias = { ...rule, url: "http://example.test/" };
+  const first = followSite(store, alias, extractSite(html, alias), "Old");
+  const exact = followSite(store, rule, extractSite(html, rule), "News");
+  const fixed = { ...rule, selector: "#new" };
+  const result = extractSite(html.replace("posts", "new"), fixed);
+  repairSite(store, exact, fixed, result);
+  repairSite(store, first, { ...fixed, url: alias.url }, result);
+  store.unsubscribe(exact);
+  assert.equal(followSite(store, fixed, result, "Reading"), exact);
+  assert.deepEqual(store.subscription(first)?.folders, ["Old"]);
+});
+
+test("a failed source can recover when its last destination redirects again", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const html = page('<a href="/a">A</a>');
+  const id = followSite(store, { ...rule, url: "https://old.example/" }, extractSite(html, rule), "News");
+  store.recordFetch(id, { error: "Offline" });
+  const moved = extractSite(html, { ...rule, url: "https://new.example/" });
+  assert.equal(followSite(store, rule, moved, "Reading"), id);
+  assert.equal(store.site(id)?.url, rule.url);
+  assert.equal(store.site(id)?.resolvedUrl, moved.resolvedUrl);
+});
