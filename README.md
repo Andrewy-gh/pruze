@@ -59,8 +59,6 @@ The suite uses a temporary loopback server and an in-memory database at 1366, 82
 
 Both apps use placeholder identifiers. Choose unique identifiers and your own signing configuration before distributing builds. Keep local configuration, exports and signing material out of Git.
 
-## Attribution and licensing
+## License
 
-Article extraction uses Mozilla Readability. Other dependencies include jsdom and ipaddr.js on the server, and AndroidX, Kotlin, OkHttp, Coil and jsoup on Android. See the npm lockfile and Android build file for dependencies. Their respective licenses and notices apply. Preserve those notices with redistributed dependencies.
-
-This repository is private. No project license has been selected.
+Pruze is available under the [MIT License](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for dependency licenses and attribution.
