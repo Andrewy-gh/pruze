@@ -21,8 +21,11 @@ struct ReaderView: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(route.ids, id: \.self) { id in
-                    ReaderPage(articleId: id, isCurrent: current == id) { link = WebLink(url: $0) }
+                    let selected = (current ?? route.start) == id
+                    ReaderPage(articleId: id, isCurrent: selected) { link = WebLink(url: $0) }
                         .containerRelativeFrame([.horizontal, .vertical])
+                        .accessibilityHidden(!selected)
+                        .id(id)
                 }
             }
             .scrollTargetLayout()
@@ -100,10 +103,18 @@ private struct ReaderPage: View {
     var open: (URL) -> Void
 
     @Environment(AppModel.self) private var model
+
+    // Reset the document when a publisher changes the link, without introducing a
+    // second String scroll target that can be mistaken for an article ID.
+    private struct DocumentID: Hashable {
+        let articleID: String
+        let link: String
+    }
+
     var body: some View {
         if let article = model.article(articleId) {
             ReaderBody(article: article, isCurrent: isCurrent, open: open)
-                .id(article.link)
+                .id(DocumentID(articleID: article.id, link: article.link))
         } else {
             ContentUnavailableView(
                 "Article Removed", systemImage: "doc", description: Text("Its feed is no longer followed."))
