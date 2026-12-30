@@ -77,7 +77,11 @@ final class SmokeTests: XCTestCase {
         openFirstArticle(in: app)
         func tap(_ label: String) {
             let button = app.buttons[label]
-            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 10), "Cannot tap \(label)")
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(label)")
+            XCTAssertTrue(
+                button.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                "Cannot tap \(label) at \(button.frame) in \(app.frame), navigation bar \(app.navigationBars.firstMatch.frame)"
+            )
             button.tap()
         }
         tap("Load Full Article")
@@ -93,6 +97,12 @@ final class SmokeTests: XCTestCase {
         tap("Refresh Full Article")
         XCTAssertTrue(app.staticTexts["The publisher is offline."].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(extra.exists)
+
+        app.swipeLeft()
+        XCTAssertTrue(app.webViews.staticTexts["Small type, large consequences"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Load Full Article"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.staticTexts["The publisher is offline."].firstMatch.exists)
+        XCTAssertFalse(extra.exists)
     }
 
     func testTodayMarkReadOffersShownAndAllUnreadCounts() {

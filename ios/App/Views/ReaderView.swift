@@ -9,6 +9,7 @@ struct ReaderView: View {
 
     @Environment(AppModel.self) private var model
     @State private var current: String?
+    @State private var displayed: (document: DocumentID, html: String)?
     @State private var sheet: ArticleSheet?
     @State private var link: WebLink?
     @AppStorage(SettingsKey.readerScale) private var scale = 1.0
@@ -18,11 +19,31 @@ struct ReaderView: View {
     private var article: Article? { model.article(current ?? route.start) }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Keep one control bar above the pager, outside its scrolling and hit-testing bounds.
+            if let article, let url = article.url, model.supportsFullText {
+                FullTextBar(article: article, url: url, displayed: $displayed) { link = WebLink(url: $0) }
+                    .id(DocumentID(article))
+            }
+            pager
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar { toolbar }
+        .onAppear { if current == nil { current = route.start } }
+        .onChange(of: current, initial: true) { _, id in
+            if let id { model.setRead(true, id) }
+        }
+        .sheet(item: $sheet) { $0 }
+        .sheet(item: $link) { SafariView(url: $0.url, usesReader: safariReader).ignoresSafeArea() }
+    }
+
+    private var pager: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(route.ids, id: \.self) { id in
                     let selected = (current ?? route.start) == id
-                    ReaderPage(articleId: id, isCurrent: selected) { link = WebLink(url: $0) }
+                    ReaderPage(articleId: id, displayed: selected ? displayed : nil) { link = WebLink(url: $0) }
                         .containerRelativeFrame([.horizontal, .vertical])
                         .accessibilityHidden(!selected)
                         .id(id)
@@ -33,15 +54,6 @@ struct ReaderView: View {
         .scrollTargetBehavior(.paging)
         .scrollIndicators(.hidden)
         .scrollPosition(id: $current)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbar { toolbar }
-        .onAppear { if current == nil { current = route.start } }
-        .onChange(of: current, initial: true) { _, id in
-            if let id { model.setRead(true, id) }
-        }
-        .sheet(item: $sheet) { $0 }
-        .sheet(item: $link) { SafariView(url: $0.url, usesReader: safariReader).ignoresSafeArea() }
     }
 
     @ToolbarContentBuilder
@@ -97,24 +109,29 @@ private struct WebLink: Identifiable {
     var id: URL { url }
 }
 
+// Publisher links can change without the article ID changing.
+private struct DocumentID: Hashable {
+    let articleID: String
+    let link: String
+
+    init(_ article: Article) {
+        articleID = article.id
+        link = article.link
+    }
+}
+
 private struct ReaderPage: View {
     var articleId: String
-    var isCurrent: Bool
+    var displayed: (document: DocumentID, html: String)?
     var open: (URL) -> Void
 
     @Environment(AppModel.self) private var model
 
-    // Reset the document when a publisher changes the link, without introducing a
-    // second String scroll target that can be mistaken for an article ID.
-    private struct DocumentID: Hashable {
-        let articleID: String
-        let link: String
-    }
-
     var body: some View {
         if let article = model.article(articleId) {
-            ReaderBody(article: article, isCurrent: isCurrent, open: open)
-                .id(DocumentID(articleID: article.id, link: article.link))
+            let document = DocumentID(article)
+            ReaderBody(article: article, fullHTML: displayed?.document == document ? displayed?.html : nil, open: open)
+                .id(document)
         } else {
             ContentUnavailableView(
                 "Article Removed", systemImage: "doc", description: Text("Its feed is no longer followed."))
@@ -124,7 +141,7 @@ private struct ReaderPage: View {
 
 private struct ReaderBody: View {
     var article: Article
-    var isCurrent: Bool
+    var fullHTML: String?
     var open: (URL) -> Void
     private var articleId: String { article.id }
 
@@ -134,33 +151,16 @@ private struct ReaderBody: View {
     @ScaledMetric(relativeTo: .body) private var bodySize = 17.0
     @State private var content: String?
     @State private var failure: String?
-    @State private var fullText: FullText?
-    @State private var showFeed = false
-    @State private var loadingFullText = false
-    @State private var fullTextError: String?
-    @State private var manualRequest: FullTextRequest?
-
-    private enum FullTextRequest: Equatable {
-        case open(always: Bool, version: String?)
-        case load(UUID, refresh: Bool)
-    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let url = article.url, model.supportsFullText {
-                fullTextControls(article, url: url)
-            }
-            readingArea(article)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onDisappear { manualRequest = nil }
-        .onChange(of: isCurrent) { if !isCurrent { manualRequest = nil } }
-        .task { if content == nil { await load() } }
+        readingArea(article)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task { if content == nil { await load() } }
     }
 
     @ViewBuilder
     private func readingArea(_ article: Article) -> some View {
-        if let content = showFeed ? content : (fullText?.html ?? content) {
+        if let content = fullHTML ?? content {
             ArticleWebView(
                 html: document(article, content), baseURL: article.url, highlights: article.highlights, open: open,
                 highlight: { model.addHighlight($0, articleId) })
@@ -178,12 +178,48 @@ private struct ReaderBody: View {
         }
     }
 
-    private func fullTextControls(_ article: Article, url: URL) -> some View {
+    private func load() async {
+        failure = nil
+        do {
+            let html = try await model.content(of: articleId)
+            try Task.checkCancellation()
+            content = html
+        } catch is CancellationError {
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    private func document(_ article: Article, _ content: String) -> String {
+        ReaderDocument(
+            article: article, contentHTML: content, fontSize: (bodySize * scale).rounded(), font: font,
+            accentLight: "#0f6b4f", accentDark: "#5fcea6"
+        ).html(nonce: "reader")
+    }
+}
+
+private struct FullTextBar: View {
+    var article: Article
+    var url: URL
+    @Binding var displayed: (document: DocumentID, html: String)?
+    var open: (URL) -> Void
+
+    @Environment(AppModel.self) private var model
+    @State private var fullText: FullText?
+    @State private var showFeed = false
+    @State private var loadingFullText = false
+    @State private var fullTextError: String?
+    @State private var manualRequest: FullTextRequest?
+
+    private enum FullTextRequest: Equatable {
+        case open(always: Bool, version: String?)
+        case load(UUID, refresh: Bool)
+    }
+
+    var body: some View {
         let feed = model.library.subscription(article.subscriptionId)
         let always = feed?.alwaysFetchFullText == true
-        // LazyHStack can instantiate the next page before it is selected.
-        let request: FullTextRequest? = isCurrent
-            ? (manualRequest ?? .open(always: always, version: article.fullTextVersion)) : nil
+        let request = manualRequest ?? .open(always: always, version: article.fullTextVersion)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 if loadingFullText {
@@ -225,8 +261,11 @@ private struct ReaderBody: View {
         }
         .font(.subheadline)
         .padding(.horizontal, 20)
+        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: showFeed ? nil : fullText, initial: true) { _, text in
+            displayed = text.map { (document: DocumentID(article), html: $0.html) }
+        }
         .task(id: request) {
-            guard let request else { return }
             await loadFullText(article, request: request)
         }
     }
@@ -264,25 +303,6 @@ private struct ReaderBody: View {
         } catch {
             if !Task.isCancelled { fullTextError = error.localizedDescription }
         }
-    }
-
-    private func load() async {
-        failure = nil
-        do {
-            let html = try await model.content(of: articleId)
-            try Task.checkCancellation()
-            content = html
-        } catch is CancellationError {
-        } catch {
-            failure = error.localizedDescription
-        }
-    }
-
-    private func document(_ article: Article, _ content: String) -> String {
-        ReaderDocument(
-            article: article, contentHTML: content, fontSize: (bodySize * scale).rounded(), font: font,
-            accentLight: "#0f6b4f", accentDark: "#5fcea6"
-        ).html(nonce: "reader")
     }
 }
 
