@@ -232,3 +232,28 @@ test("linkless JSON stories retain safe links alongside plain text", t => {
   assert.match(article.contentHtml, /Read more.*href="https:\/\/example.test\/story".*A &amp; B/);
   assert.doesNotMatch(article.contentHtml, /onclick|javascript|Private|pixel/);
 });
+
+test("following the destination replaces a broken redirect without losing history", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const result = extractSite(page('<a href="/a">A</a>'), rule);
+  const id = followSite(store, { ...rule, url: "http://example.test/" }, result, "News");
+  store.recordFetch(id, { error: "Offline" });
+  assert.equal(followSite(store, rule, result, "Reading"), id);
+  assert.equal(store.site(id)?.url, rule.url);
+  assert.equal(store.subscription(id)?.htmlUrl, rule.url);
+  assert.equal(store.articles(id).length, 1);
+});
+
+test("an exact source takes priority over an earlier redirect alias", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const html = page('<a href="/a">A</a>');
+  const alias = { ...rule, url: "http://example.test/" };
+  const first = followSite(store, alias, extractSite(html, alias), "Old");
+  const result = extractSite(html, rule);
+  const exact = followSite(store, rule, result, "News");
+  saveSite(store, store.subscription(first)!, alias, result);
+  assert.equal(followSite(store, rule, result, "Reading"), exact);
+  assert.deepEqual(store.subscription(first)?.folders, ["Old"]);
+});

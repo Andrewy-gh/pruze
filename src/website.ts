@@ -141,12 +141,18 @@ function canonicalUrl(value: string) {
 
 function matchingSite(store: Store, rule: Rule, resolvedUrl: string, includeDeleted = false) {
   const url = canonicalUrl(rule.url);
-  return store.websiteSources(includeDeleted).find(sub => {
+  const sources = store.websiteSources(includeDeleted);
+  let alias: typeof sources[number] | undefined;
+  for (const sub of sources) {
+    // Prefer active subscriptions over restoring a deleted one, then exact URLs.
+    if (sub.deleted && alias && !alias.deleted) return alias;
     const current = store.site(sub.id);
-    if (!current || current.selector !== rule.selector || current.monitor !== rule.monitor) return false;
+    if (!current || current.selector !== rule.selector || current.monitor !== rule.monitor) continue;
     const original = canonicalUrl(current.url);
-    return original === url || (current.resolvedUrl ?? original) === resolvedUrl;
-  });
+    if (original === url) return sub;
+    if ((current.resolvedUrl ?? original) === resolvedUrl) alias ??= sub;
+  }
+  return alias;
 }
 
 export function followSite(store: Store, rule: Rule, result: ReturnType<typeof extractSite>, folder: string) {
@@ -154,8 +160,9 @@ export function followSite(store: Store, rule: Rule, result: ReturnType<typeof e
   // Repair changes the selector, but keeps the original ID and its reading state.
   rule = { url: canonicalUrl(rule.url), selector: rule.selector, monitor: rule.monitor };
   const existing = matchingSite(store, rule, result.resolvedUrl, true);
-  // An alias must not replace the established refresh URL.
-  if (existing) rule.url = store.site(existing.id)!.url;
+  // Keep healthy refresh URLs. Re-following a failed or removed source can
+  // recover it through the address that just completed a successful preview.
+  if (existing && !existing.deleted && !existing.error) rule.url = store.site(existing.id)!.url;
   let xmlUrl = existing?.xmlUrl ?? "https://generated.invalid/" + digest(JSON.stringify(rule));
   // The original selector may now refer to a different section.
   while (!existing && store.site(subscriptionId(xmlUrl))) {
