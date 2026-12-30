@@ -25,3 +25,4 @@ xcuserdata/
 *.xcuserstate
 Local.xcconfig
 .DS_Store
+build-meta.json

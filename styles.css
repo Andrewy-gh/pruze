@@ -549,3 +549,37 @@ h1 {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.newsletter-inbox,
+.mobile-reader {
+  max-width: min(94vw, 42rem);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.mobile-reader[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 92vh;
+  max-height: 92dvh;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.mobile-reader > button {
+  align-self: flex-start;
+}
+
+.mobile-reader .article-panel {
+  display: block;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.mobile-reader::backdrop {
+  background: rgb(0 0 0 / 45%);
+}

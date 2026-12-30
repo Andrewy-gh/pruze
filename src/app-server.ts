@@ -1,3 +1,5 @@
+import { inbox, deliver } from "./newsletter.js";
+import { preview, followSite, repairSite, alerts } from "./website.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -7,7 +9,7 @@ import { extractFullText, ExtractionError } from "./full-text.js";
 import { Favicons } from "./favicons.js";
 import { parseActions } from "./actions.js";
 import { discoverFeeds, type Refresher } from "./feed-fetcher.js";
-import { parseSubscriptions, renderOpml, subscriptionId } from "./feed-model.js";
+import { exportOpml, parseSubscriptionsWithStats, subscriptionId } from "./feed-model.js";
 import type { Store } from "./store.js";
 import type { SyncAction } from "./types.js";
 
@@ -18,7 +20,7 @@ const contentTypes: Record<string, string> = {
   ".map": "application/json; charset=utf-8"
 };
 const pageAssets = new Set(["index.html", "styles.css"]);
-const scriptAssets = new Set(["app.js", "api-client.js"]);
+const scriptAssets = new Set(["app.js", "api-client.js", "sources.js", "dialog-state.js"]);
 const htmlCsp =
   "default-src 'self'; img-src 'self' https: http: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const maxBodyBytes = 10 * 1024 * 1024;
@@ -40,9 +42,8 @@ export interface AppOptions {
   root: string;
   /** When set, every /api request must present it. */
   token?: string;
-  /** Allow feed discovery to contact loopback or private network addresses. */
-  allowPrivateNetworks?: boolean;
   extract?: (link: string) => Promise<string>;
+  discover?: typeof discoverFeeds;
 }
 
 const securityHeaders: Record<string, string> = {
@@ -139,14 +140,7 @@ function authMethod(req: IncomingMessage, token: string): "bearer" | "cookie" | 
   return matches(fromCookie, token) ? "cookie" : null;
 }
 
-export function createAppServer({
-  store,
-  refresher,
-  root,
-  token,
-  allowPrivateNetworks = false,
-  extract = extractFullText
-}: AppOptions): Server {
+export function createAppServer({ store, refresher, root, token, extract = extractFullText, discover = discoverFeeds }: AppOptions): Server {
   const pending = new Map<string, Promise<void>>();
   async function load(id: string, link: string) {
     let html: string;
@@ -227,11 +221,57 @@ export function createAppServer({
         return;
       }
 
+      case "GET /api/newsletters":
+        sendJson(res, 200, store.subscriptions().flatMap(({id,title}) => {
+          const mailbox = store.mailbox(id);
+          return mailbox ? [{id, title, revoked: mailbox === "revoked"}] : [];
+        }));
+        return;
+
+      case "POST /api/newsletters": {
+        const body = await readJson(req);
+        res.setHeader("Cache-Control", "no-store");
+        if (body.revoke) {
+          const id = String(body.revoke);
+          if (!store.mailbox(id)) throw new HttpError(404, "Unknown inbox");
+          store.mailbox(id, "revoked");
+          sendJson(res, 200, { revoked: true });
+        } else {
+          sendJson(res, 201, inbox(store, optionalText(body.title) || "Newsletter", optionalText(body.folder) || "Newsletters"));
+        }
+        return;
+      }
+
+      case "POST /api/newsletters/deliver": {
+        if (!deliver(store, await readJson(req))) throw new HttpError(422, "Delivery refused.");
+        sendJson(res, 200, { accepted: true });
+        return;
+      }
+
+      case "GET /api/website/alerts":
+        sendJson(res, 200, alerts(store));
+        return;
+
+      case "POST /api/website": {
+        const body = await readJson(req);
+        const rule = { url: String(body.url), selector: String(body.selector || ""), monitor: body.monitor === true };
+        try {
+          const result = await preview(rule);
+          if (body.follow === true) {
+            const id = body.repair ? repairSite(store, String(body.repair), rule, result) : followSite(store, rule, result, optionalText(body.folder) || "Uncategorized");
+            sendJson(res, 201, { id });
+          } else sendJson(res, 200, result);
+        } catch {
+          throw new HttpError(422, "Cannot read this public page or selected area.");
+        }
+        return;
+      }
+
       case "GET /api/discover": {
         const query = url.searchParams.get("url") || "";
         if (!query.trim()) throw new HttpError(400, "Enter a website or feed address.");
         try {
-          sendJson(res, 200, { feeds: await discoverFeeds(query, { allowPrivateNetworks }) });
+          sendJson(res, 200, { feeds: await discover(query) });
         } catch (error) {
           throw new HttpError(502, error instanceof Error ? error.message : "The site failed.");
         }
@@ -256,18 +296,43 @@ export function createAppServer({
         return;
       }
 
-      case "GET /api/opml":
-        send(res, 200, renderOpml(store.subscriptions()), "application/xml; charset=utf-8", {
-          "content-disposition": 'attachment; filename="subscriptions.opml"'
+      case "GET /api/version": {
+        let meta: { commit?: string; builtAt?: string } = {};
+        try {
+          meta = JSON.parse(await readFile(join(root, "build-meta.json"), "utf8")) as {
+            commit?: string;
+            builtAt?: string;
+          };
+        } catch {
+          // Local development runs without a build-meta.json release artifact.
+        }
+        sendJson(res, 200, {
+          commit: meta.commit || process.env.PRUZE_BUILD_SHA || "dev",
+          builtAt: meta.builtAt || null
         });
         return;
+      }
+
+      case "GET /api/opml": {
+        const exported = exportOpml(store.subscriptions());
+        send(res, 200, exported.opml, "application/xml; charset=utf-8", {
+          "content-disposition": 'attachment; filename="subscriptions.opml"',
+          "x-pruze-exported-subscriptions": String(exported.exported),
+          "x-pruze-skipped-subscriptions": String(exported.skipped)
+        });
+        return;
+      }
 
       case "POST /api/opml": {
-        const items = parseSubscriptions(String((await readJson(req)).opml || ""));
-        if (!items.length) throw new HttpError(400, "No subscriptions were found in that file.");
-        const added = store.subscribe(items);
-        refresher.refreshInBackground();
-        sendJson(res, 200, { added, found: items.length });
+        const { subscriptions: items, skippedSynthetic } = parseSubscriptionsWithStats(
+          String((await readJson(req)).opml || "")
+        );
+        if (!items.length && !skippedSynthetic) {
+          throw new HttpError(400, "No subscriptions were found in that file.");
+        }
+        const added = items.length ? store.subscribe(items) : 0;
+        if (items.length) refresher.refreshInBackground();
+        sendJson(res, 200, { added, found: items.length, skippedSynthetic });
         return;
       }
 
@@ -421,30 +486,32 @@ export function createAppServer({
     }
   }
 
-  return createServer(async (req, res) => {
-    try {
-      const url = new URL(req.url || "/", "http://localhost");
-      if (!url.pathname.startsWith("/api/")) {
-        await handleStatic(req, res, url);
-        return;
-      }
-      if (token) {
-        const auth = authMethod(req, token);
-        if (!auth) throw new HttpError(401, "The access token is missing or wrong.");
-        if (auth === "cookie" && isHttpsRequest(req)) {
-          res.setHeader("set-cookie", authCookieHeader(token, true));
+  return createServer((req, res) => {
+    void (async () => {
+      try {
+        const url = new URL(req.url || "/", "http://localhost");
+        if (!url.pathname.startsWith("/api/")) {
+          await handleStatic(req, res, url);
+          return;
+        }
+        if (token) {
+          const auth = authMethod(req, token);
+          if (!auth) throw new HttpError(401, "The access token is missing or wrong.");
+          if (auth === "cookie" && isHttpsRequest(req)) {
+            res.setHeader("set-cookie", authCookieHeader(token, true));
+          }
+        }
+        await handleApi(req, res, url);
+      } catch (error) {
+        if (res.headersSent) {
+          res.destroy();
+        } else if (error instanceof HttpError) {
+          sendJson(res, error.status, { error: error.message });
+        } else {
+          console.error(error);
+          sendJson(res, 500, { error: "The server failed to handle the request." });
         }
       }
-      await handleApi(req, res, url);
-    } catch (error) {
-      if (res.headersSent) {
-        res.destroy();
-      } else if (error instanceof HttpError) {
-        sendJson(res, error.status, { error: error.message });
-      } else {
-        console.error(error);
-        sendJson(res, 500, { error: "The server failed to handle the request." });
-      }
-    }
+    })();
   });
 }

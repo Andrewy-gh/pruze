@@ -1,6 +1,5 @@
-import { lookup } from "node:dns";
-import { get } from "node:https";
 import { isIP } from "node:net";
+import { isPublicAddress, OutboundError, outboundRequest } from "./outbound.js";
 
 const maxBytes = 128 * 1024;
 const hour = 3_600_000;
@@ -16,15 +15,15 @@ export function iconHost(address: string): string | null {
   }
 }
 
-// Only connect to a public IPv4 result. Check the actual socket lookup to avoid a second DNS resolution.
+// Only connect to a public IPv4 result.
 export function publicAddress(ip: string): boolean {
-  const [a, b, c] = ip.split(".").map(Number);
-  return isIP(ip) === 4 && a > 0 && a < 224 && a !== 10 && a !== 127 &&
-    !(a === 100 && b >= 64 && b <= 127) && !(a === 169 && b === 254) &&
-    !(a === 172 && b >= 16 && b <= 31) &&
-    !(a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) &&
-    !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) &&
-    !(a === 203 && b === 0 && c === 113);
+  return isPublicAddress(ip, true);
+}
+
+function validIconBytes(bytes: Buffer): Buffer | null {
+  // ICO or PNG only. Never serve arbitrary site HTML or SVG from our origin.
+  return bytes.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0])) ||
+    bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) ? bytes : null;
 }
 
 export async function readIcon(body: AsyncIterable<Buffer>): Promise<Buffer | null> {
@@ -35,38 +34,27 @@ export async function readIcon(body: AsyncIterable<Buffer>): Promise<Buffer | nu
     if (size > maxBytes) return null;
     chunks.push(chunk);
   }
-  const bytes = Buffer.concat(chunks);
-  // ICO or PNG only. Never serve arbitrary site HTML or SVG from our origin.
-  return bytes.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0])) ||
-    bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) ? bytes : null;
+  return validIconBytes(Buffer.concat(chunks));
 }
 
-function download(hostname: string): Promise<Buffer | null> {
-  return new Promise((resolve, reject) => {
-    const request = get({
-      hostname, path: "/favicon.ico", family: 4, agent: false, signal: AbortSignal.timeout(5000),
-      lookup(host, _options, done) {
-        lookup(host, 4, (error, address) => {
-          if (error || !publicAddress(address)) done(error ?? new Error("Non-public address"), "", 4);
-          else done(null, address, 4);
-        });
-      }
-    }, (response) => {
-      // No redirects, cookies, authorization headers or cleartext retries.
-      if (response.statusCode && (response.statusCode === 429 || response.statusCode >= 500)) {
-        response.destroy();
-        reject(new Error(`Upstream HTTP ${response.statusCode}`));
-        return;
-      }
-      if (response.statusCode !== 200 || Number(response.headers["content-length"]) > maxBytes) {
-        response.destroy();
-        resolve(null);
-        return;
-      }
-      resolve(readIcon(response));
+async function download(hostname: string): Promise<Buffer | null> {
+  try {
+    const response = await outboundRequest(`https://${hostname}/favicon.ico`, {
+      signal: AbortSignal.timeout(5000),
+      maxRedirects: 0,
+      maxBytes,
+      onlyIpv4: true,
+      allowedProtocols: ["https:"]
     });
-    request.on("error", reject);
-  });
+    if (response.status === 429 || response.status >= 500) {
+      throw new Error(`Upstream HTTP ${response.status}`);
+    }
+    if (response.status !== 200) return null;
+    return validIconBytes(response.bytes);
+  } catch (error) {
+    if (error instanceof OutboundError && error.code === "too_large") return null;
+    throw error;
+  }
 }
 
 export type FaviconResult =

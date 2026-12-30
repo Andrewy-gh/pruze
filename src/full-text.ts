@@ -1,8 +1,12 @@
-import { lookup } from "node:dns/promises";
-import { get as httpGet, type IncomingMessage } from "node:http";
-import { get as httpsGet } from "node:https";
+import type { IncomingMessage } from "node:http";
 import { Worker } from "node:worker_threads";
-import { isPublicIp } from "./outbound.js";
+import {
+  defaultResolve,
+  defaultSend,
+  OutboundError,
+  outboundRequest,
+  type OutboundResolve
+} from "./outbound.js";
 
 export class ExtractionError extends Error {
   constructor(readonly code: "unsafe_url" | "redirect_limit" | "too_large" | "non_html" |
@@ -11,60 +15,59 @@ export class ExtractionError extends Error {
   }
 }
 
+const HEADERS = {
+  "User-Agent": "Pruze/1.0 (on-demand article reader)",
+  Accept: "text/html",
+  "Accept-Encoding": "identity"
+};
+
 function request(url: URL, address: string, signal: AbortSignal): Promise<IncomingMessage> {
-  // Pin this connection to the checked address. Keep the original hostname for TLS and Host.
-  const get = url.protocol === "https:" ? httpsGet : httpGet;
-  return new Promise((resolve, reject) => {
-    get(url, {
-      signal, agent: false, family: address.includes(":") ? 6 : 4,
-      lookup: (_, options, done) => done(null, address, address.includes(":") ? 6 : 4),
-      headers: { "User-Agent": "Pruze/1.0 (on-demand article reader)", Accept: "text/html", "Accept-Encoding": "identity" }
-    }, resolve).on("error", reject);
-  });
+  return defaultSend(url, address, HEADERS, signal);
 }
 
 const maxBytes = 2 * 1024 * 1024;
-export async function download(link: string, signal: AbortSignal, send = request,
-  resolve = (host: string) => lookup(host, { all: true, order: "ipv4first" })) {
-  let url = URL.parse(link);
-  for (let redirects = 0; ; redirects++) {
-    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) {
-      throw new ExtractionError("unsafe_url");
-    }
-    const addresses = await resolve(url.hostname.replace(/^\[|\]$/g, ""));
-    signal.throwIfAborted();
-    if (!addresses.length || addresses.some(({ address }) => !isPublicIp(address))) {
-      throw new ExtractionError("unsafe_url");
-    }
-
-    const response = await send(url, addresses[0].address, signal);
-    try {
-      const status = response.statusCode;
-      if (status && [301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-        if (redirects >= 3) throw new ExtractionError("redirect_limit");
-        url = URL.parse(response.headers.location, url);
-        continue;
-      }
-      if (status === 401 || status === 402 || status === 403) throw new ExtractionError("restricted");
-      if (status !== 200) throw new ExtractionError("fetch_failed");
-      if (response.headers["content-encoding"] && response.headers["content-encoding"].toLowerCase() !== "identity") {
-        throw new ExtractionError("fetch_failed");
-      }
-      const type = response.headers["content-type"] || "";
-      if (!/^text\/html\s*(;|$)/i.test(type)) throw new ExtractionError("non_html");
-      if (Number(response.headers["content-length"]) > maxBytes) throw new ExtractionError("too_large");
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of response) {
-        size += chunk.length;
-        if (size > maxBytes) throw new ExtractionError("too_large");
-        chunks.push(chunk);
-      }
-      return { bytes: Buffer.concat(chunks), url: url.href, type };
-    } finally {
-      response.destroy();
-    }
+export async function download(
+  link: string,
+  signal: AbortSignal,
+  send = request,
+  resolve: OutboundResolve = defaultResolve,
+  site = false
+) {
+  let response;
+  try {
+    response = await outboundRequest(link, {
+      headers: HEADERS,
+      signal,
+      maxRedirects: 3,
+      maxBytes,
+      allowNonStandardPort: false,
+      validateHeaders: (status, headers) => {
+        if (status === 401 || status === 402 || status === 403) throw new ExtractionError("restricted");
+        if (status !== 200) throw new ExtractionError("fetch_failed");
+        const encoding = headers["content-encoding"];
+        if (typeof encoding === "string" && encoding.toLowerCase() !== "identity") {
+          throw new ExtractionError("fetch_failed");
+        }
+        const type = typeof headers["content-type"] === "string" ? headers["content-type"] : "";
+        if (
+          !(site && /^(?:application\/(?:feed\+json|json|xml)|text\/xml)\s*(;|$)/i.test(type)) &&
+          !/^text\/html\s*(;|$)/i.test(type)
+        ) {
+          throw new ExtractionError("non_html");
+        }
+      },
+      send: (url, address, _headers, reqSignal) => send(url, address, reqSignal),
+      resolve
+    });
+  } catch (error) {
+    if (error instanceof ExtractionError) throw error;
+    if (error instanceof OutboundError) throw new ExtractionError(error.code);
+    throw new ExtractionError("fetch_failed");
   }
+
+  const { headers, bytes, url } = response;
+  const type = typeof headers["content-type"] === "string" ? headers["content-type"] : "";
+  return { bytes, url, type };
 }
 
 // Bound both DNS/network time and synchronous DOM work on hostile documents.
