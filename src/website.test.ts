@@ -204,3 +204,84 @@ test("equivalent home URLs restore a deleted repaired source and reading state",
   assert.equal(store.article(articleId)?.isRead, true);
   assert.equal(store.subscriptions().length, 1);
 });
+
+test("redirect aliases share the repaired rule and preserve its refresh URL", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const alias = { ...rule, url: "http://example.test/" };
+  const id = followSite(store, alias, extractSite(page('<a href="/a">A</a>'), rule), "News");
+  const final = { ...rule, selector: "#new" };
+  const result = extractSite('<main id="new"><a href="/a">A</a></main>', final);
+  repairSite(store, id, { ...alias, selector: "#new" }, result);
+  assert.equal(followSite(store, final, result, "Saved"), id);
+  assert.equal(store.site(id)?.url, alias.url);
+  assert.deepEqual(store.subscription(id)?.folders, ["News", "Saved"]);
+  assert.equal(store.articles(id).length, 1);
+});
+
+test("linkless JSON stories retain safe links alongside plain text", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const feed = { ...rule, selector: "" };
+  const item = { id: "abc", content_text: "Read more", content_html:
+    '<a href="/story" onclick="bad()">A &amp; B</a><a href="javascript:bad()">Bad</a>' +
+    '<a href="https://u:p@example.test/">Private</a><img src="https://pixel.test/">' };
+  const id = followSite(store, feed, extractSite(JSON.stringify({ items: [item] }), feed), "News");
+  const [article] = store.articles(id);
+  assert.equal(article.link, "");
+  assert.match(article.contentHtml, /Read more.*href="https:\/\/example.test\/story".*A &amp; B/);
+  assert.doesNotMatch(article.contentHtml, /onclick|javascript|Private|pixel/);
+});
+
+test("following the destination replaces a broken redirect without losing history", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const result = extractSite(page('<a href="/a">A</a>'), rule);
+  const id = followSite(store, { ...rule, url: "http://example.test/" }, result, "News");
+  store.recordFetch(id, { error: "Offline" });
+  assert.equal(followSite(store, rule, result, "Reading"), id);
+  assert.equal(store.site(id)?.url, rule.url);
+  assert.equal(store.subscription(id)?.htmlUrl, rule.url);
+  assert.equal(store.articles(id).length, 1);
+});
+
+test("an exact source takes priority over an earlier redirect alias", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const html = page('<a href="/a">A</a>');
+  const alias = { ...rule, url: "http://example.test/" };
+  const first = followSite(store, alias, extractSite(html, alias), "Old");
+  const result = extractSite(html, rule);
+  const exact = followSite(store, rule, result, "News");
+  saveSite(store, store.subscription(first)!, alias, result);
+  assert.equal(followSite(store, rule, result, "Reading"), exact);
+  assert.deepEqual(store.subscription(first)?.folders, ["Old"]);
+});
+
+test("separate alias histories can both be repaired and the exact deleted source restored", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const html = page('<a href="/a">A</a>');
+  const alias = { ...rule, url: "http://example.test/" };
+  const first = followSite(store, alias, extractSite(html, alias), "Old");
+  const exact = followSite(store, rule, extractSite(html, rule), "News");
+  const fixed = { ...rule, selector: "#new" };
+  const result = extractSite(html.replace("posts", "new"), fixed);
+  repairSite(store, exact, fixed, result);
+  repairSite(store, first, { ...fixed, url: alias.url }, result);
+  store.unsubscribe(exact);
+  assert.equal(followSite(store, fixed, result, "Reading"), exact);
+  assert.deepEqual(store.subscription(first)?.folders, ["Old"]);
+});
+
+test("a failed source can recover when its last destination redirects again", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const html = page('<a href="/a">A</a>');
+  const id = followSite(store, { ...rule, url: "https://old.example/" }, extractSite(html, rule), "News");
+  store.recordFetch(id, { error: "Offline" });
+  const moved = extractSite(html, { ...rule, url: "https://new.example/" });
+  assert.equal(followSite(store, rule, moved, "Reading"), id);
+  assert.equal(store.site(id)?.url, rule.url);
+  assert.equal(store.site(id)?.resolvedUrl, moved.resolvedUrl);
+});

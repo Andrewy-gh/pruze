@@ -312,12 +312,13 @@ export class Store {
     this.db.close();
   }
 
-  site(id: string): (import("./website-parsers.js").Rule & { fingerprint: string; version: number; failures?: number }) | null {
+  site(id: string): (import("./website-parsers.js").Rule & { resolvedUrl?: string; fingerprint: string; version: number; failures?: number }) | null {
     const row = this.db
       .prepare("SELECT kind, source_config FROM subscriptions WHERE id = ?")
       .get(id) as Row | undefined;
     if (!row || (row.kind !== "website" && row.kind !== "monitor") || !row.source_config) return null;
     return JSON.parse(String(row.source_config)) as import("./website-parsers.js").Rule & {
+      resolvedUrl?: string;
       fingerprint: string;
       version: number;
       failures?: number;
@@ -327,8 +328,8 @@ export class Store {
   setSite(id: string, value: NonNullable<ReturnType<Store["site"]>>) {
     const kind: SubscriptionKind = value.monitor ? "monitor" : "website";
     this.db
-      .prepare("UPDATE subscriptions SET kind = ?, source_config = ? WHERE id = ?")
-      .run(kind, JSON.stringify(value), id);
+      .prepare("UPDATE subscriptions SET kind = ?, source_config = ?, html_url = ? WHERE id = ?")
+      .run(kind, JSON.stringify(value), value.url, id);
   }
 
   private meta(key: string): string {
@@ -387,10 +388,10 @@ export class Store {
   // Prefer active rules, then allow a re-follow to restore a deleted site's history.
   websiteSources(includeDeleted: boolean) {
     return this.db.prepare(
-      `SELECT id, xml_url AS xmlUrl FROM subscriptions
+      `SELECT id, xml_url AS xmlUrl, deleted, error FROM subscriptions
        WHERE kind IN ('website', 'monitor') AND (deleted = 0 OR ?)
        ORDER BY deleted, rowid`
-    ).all(Number(includeDeleted)) as { id: string; xmlUrl: string }[];
+    ).all(Number(includeDeleted)) as { id: string; xmlUrl: string; deleted: number; error: string }[];
   }
 
   subscription(id: string): StoredSubscription | null {

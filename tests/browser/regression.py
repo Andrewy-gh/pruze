@@ -116,6 +116,17 @@ def run_viewport(browser, width: int):
             print(f"[{width}px] follow, stale-cancel, refresh, repair passed")
 
             # 3. Newsletter inbox creation, Escape-during-save guard, address wrapping, dedupe, backfill, revocation
+            # Source dialogs must not send shortcuts to the article behind them.
+            changes = []
+            page.on("request", lambda req: changes.append(req.url) if req.url.endswith("/api/reading-state") else None)
+            for name in ("Follow website", "Newsletter inbox"):
+                click(name)
+                page.get_by_role("button", name="Close", exact=True).focus()
+                for key in ("m", "r", "u", "j", "k"):
+                    page.keyboard.press(key)
+                page.keyboard.press("Escape")
+                page.locator("dialog[open]").wait_for(state="hidden")
+                assert not changes, changes
             page.evaluate("window.readerMarker = true")
             click("Newsletter inbox")
             page.keyboard.press("Escape")
