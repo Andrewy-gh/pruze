@@ -129,17 +129,25 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The publisher is offline."].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(extra.exists)
 
+        // The pager preloads adjacent web views. Only the selected page owns the control bar.
+        let load = app.buttons["Load Full Article"]
+        let showFeed = app.buttons["Show Feed Text"]
         app.swipeLeft()
-        // The first web view stays loaded offscreen. Check the second document itself.
+        if !load.waitForExistence(timeout: 5), showFeed.exists, showFeed.isHittable {
+            // The first page is still selected. Drag past the paging midpoint.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55))
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
+        XCTAssertTrue(load.wait(for: \.isHittable, toEqual: true, timeout: 10))
         let secondTitle = "Small type, large consequences"
         let second = app.webViews.containing(.staticText, identifier: secondTitle).firstMatch
         XCTAssertTrue(second.staticTexts[secondTitle].wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertTrue(app.buttons["Load Full Article"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(app.staticTexts["The publisher is offline."].firstMatch.exists)
         XCTAssertFalse(second.staticTexts["The rest of the story"].exists)
         app.swipeRight()
+        XCTAssertTrue(showFeed.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(extra.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertTrue(app.buttons["Show Feed Text"].waitForExistence(timeout: 5))
     }
 
     func testTodayMarkReadOffersShownAndAllUnreadCounts() {
@@ -472,6 +480,11 @@ final class SmokeTests: XCTestCase {
         let app = launch()
         tab("Search", in: app).tap()
         let field = app.searchFields.firstMatch
+        // Compact iPad layouts can collapse the field into a navigation bar button.
+        let expand = app.navigationBars["Search"].buttons["Search"]
+        if !field.waitForExistence(timeout: 2), expand.waitForExistence(timeout: 5), !field.exists {
+            expand.tap()
+        }
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("soup")
