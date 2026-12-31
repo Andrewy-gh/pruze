@@ -1,3 +1,4 @@
+import type { NewsletterIssue } from "./newsletter-issue.js";
 import type { IncomingMessage } from "node:http";
 import { Worker } from "node:worker_threads";
 import {
@@ -77,21 +78,34 @@ export async function download(
   return { bytes, url, type };
 }
 
+export function extractFullText(link: string, timeout = 12000, fetchPage = download): Promise<string> {
+  return runReader<string>(link, timeout, fetchPage, "html");
+}
+
+export function extractNewsletterIssue(link: string, timeout = 12000, fetchPage = download): Promise<NewsletterIssue> {
+  const target = URL.parse(link);
+  if (!target) return Promise.reject(new ExtractionError("unsafe_url"));
+  for (const key of [...target.searchParams.keys()]) {
+    if (/^(utm_|fbclid$|gclid$|msclkid$|mc_cid$|mc_eid$)/i.test(key)) target.searchParams.delete(key);
+  }
+  return runReader<NewsletterIssue>(target.href, timeout, fetchPage, "issue");
+}
+
 // Bound both DNS/network time and synchronous DOM work on hostile documents.
-export async function extractFullText(link: string, timeout = 12000, fetchPage = download): Promise<string> {
+async function runReader<T>(link: string, timeout: number, fetchPage: typeof download, mode: "html" | "issue"): Promise<T> {
   const controller = new AbortController();
   let worker: Worker | undefined;
   const deadline = setTimeout(() => controller.abort(), timeout);
   try {
-    return await new Promise<string>((resolve, reject) => {
+    return await new Promise<T>((resolve, reject) => {
       const { signal } = controller;
       signal.onabort = () => reject(new ExtractionError("timeout"));
       fetchPage(link, signal).then(page => {
         signal.throwIfAborted();
         worker = new Worker(new URL("./reader-worker.js", import.meta.url), {
-          workerData: page, resourceLimits: { maxOldGenerationSizeMb: 128 }
+          workerData: { ...page, mode }, resourceLimits: { maxOldGenerationSizeMb: 128 }
         });
-        worker.once("message", result => result.html ? resolve(result.html) : reject(new ExtractionError(result.code)));
+        worker.once("message", result => result[mode] ? resolve(result[mode]) : reject(new ExtractionError(result.code)));
         worker.once("error", reject);
         worker.once("exit", () => reject(new ExtractionError("empty")));
       }).catch(reject);

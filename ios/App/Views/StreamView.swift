@@ -39,7 +39,17 @@ struct StreamView: View {
         let articles = ids.compactMap(model.article)
         let attribution = model.library.attribution(in: scope, streamFilter: streamFilter)
         let shownIds = articles.map(\.id)
+        let hasStories = scope == .readLater && !model.library.savedNewsletterStories.isEmpty
         List {
+            if hasStories {
+                Section("Newsletter stories on this device") {
+                    let read = model.library.readNewsletterLinks
+                    ForEach(model.library.savedNewsletterStories) { story in
+                        NewsletterStoryRow(story: story, read: read.contains(story.id))
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
             if newCount > 0, !articles.isEmpty {
                 Button("Show \(newCount) New", systemImage: "arrow.up") { reload() }
                     .frame(maxWidth: .infinity)
@@ -69,7 +79,7 @@ struct StreamView: View {
         } action: {
             listTop = $0
         }
-        .overlay { if articles.isEmpty { emptyState } }
+        .overlay { if articles.isEmpty && !hasStories { emptyState } }
         .safeAreaInset(edge: .top, spacing: 0) {
             if offersFilters { filterBar }
         }
@@ -214,6 +224,11 @@ struct StreamView: View {
                 }
                 if !scope.isCollection {
                     Toggle("Unread Only", isOn: $unreadOnly)
+                }
+                if case .feed(let id) = scope, model.library.subscription(id)?.kind == "rss" {
+                    Toggle("Download Newsletter Issues", isOn: Binding {
+                        model.library.downloadsIssues(id)
+                    } set: { model.setDownloadsIssues($0, feed: id) })
                 }
                 if let id = shortsFeed {
                     Toggle(

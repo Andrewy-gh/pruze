@@ -88,6 +88,7 @@ public struct Library: Codable, Sendable {
     public private(set) var streamRevision = UUID()
     var cachedStories: StoryIndex?
     var separatedLinks: Set<String>?
+    var newsletters: Newsletters?
 
     // Preserve each source's own state underneath the shared display value so
     // that a later undo cannot be outvoted by a copy of the original read.
@@ -130,6 +131,7 @@ public struct Library: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, histories, protectedUnread, separatedLinks, sourceReads, inheritedReads
+        case newsletters
     }
 
     public static let articleLimit = 5000
@@ -177,6 +179,7 @@ public struct Library: Codable, Sendable {
         if !sameAddress, !epoch.isEmpty, response.epoch != epoch {
             pending = []
             separatedLinks = nil
+            newsletters = nil
             histories = nil
             protectedUnread = nil
         }
@@ -231,6 +234,7 @@ public struct Library: Codable, Sendable {
         for action in pending { apply(action) }
         updateHistory(now: now)
         prune(now: now)
+        pruneNewsletters()
         rebuildStories()
     }
 

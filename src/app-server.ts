@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { extname, join } from "node:path";
-import { extractFullText, ExtractionError } from "./full-text.js";
+import { extractFullText, extractNewsletterIssue, ExtractionError } from "./full-text.js";
 import { Favicons } from "./favicons.js";
 import { parseActions } from "./actions.js";
 import { discoverFeeds, type Refresher } from "./feed-fetcher.js";
@@ -44,6 +44,7 @@ export interface AppOptions {
   token?: string;
   extract?: (link: string) => Promise<string>;
   discover?: typeof discoverFeeds;
+  extractIssue?: typeof extractNewsletterIssue;
 }
 
 const securityHeaders: Record<string, string> = {
@@ -140,8 +141,9 @@ function authMethod(req: IncomingMessage, token: string): "bearer" | "cookie" | 
   return matches(fromCookie, token) ? "cookie" : null;
 }
 
-export function createAppServer({ store, refresher, root, token, extract = extractFullText, discover = discoverFeeds }: AppOptions): Server {
+export function createAppServer({ store, refresher, root, token, extract = extractFullText, extractIssue = extractNewsletterIssue, discover = discoverFeeds }: AppOptions): Server {
   const pending = new Map<string, Promise<void>>();
+  const issues = new Map<string, ReturnType<typeof extractNewsletterIssue>>();
   async function load(id: string, link: string) {
     let html: string;
     try {
@@ -395,6 +397,31 @@ export function createAppServer({ store, refresher, root, token, extract = extra
       return;
     }
 
+    const issue = route.match(/^POST \/api\/articles\/(\w+)\/newsletter-issue$/);
+    if (issue) {
+      const article = store.article(issue[1]);
+      if (!article) throw new HttpError(404, "Article not found.");
+      const subscription = store.subscription(article.subscriptionId);
+      if (subscription?.kind !== "rss" || !article.link || article.link === subscription.xmlUrl ||
+          article.link === subscription.htmlUrl) throw new HttpError(422, "Expected a public RSS issue.");
+      const body = await readJson(req);
+      if (Array.isArray(body) || Object.keys(body).length) throw new HttpError(400, "Expected an empty object.");
+      const link = article.link;
+      if (!issues.has(link)) {
+        if (pending.size + issues.size >= 2) throw new HttpError(429, "Reader busy. Retry later.");
+        issues.set(link, extractIssue(link).finally(() => issues.delete(link)));
+      }
+      try {
+        const result = await issues.get(link);
+        if (store.article(issue[1])?.link !== link) throw new HttpError(409, "Issue changed. Retry.");
+        sendJson(res, 200, { link, ...result });
+      } catch (error) {
+        if (!(error instanceof ExtractionError)) throw error;
+        sendJson(res, 422, { error: "Could not extract this issue.", code: error.code });
+      }
+      return;
+    }
+
     const fullText = route.match(/^(GET|POST) \/api\/articles\/(\w+)\/full-text$/);
     if (fullText) {
       const [, method, id] = fullText;
@@ -415,7 +442,7 @@ export function createAppServer({ store, refresher, root, token, extract = extra
         return;
       }
       if (!pending.has(id)) {
-        if (pending.size >= 2) throw new HttpError(429, "Reader busy. Retry later.");
+        if (pending.size + issues.size >= 2) throw new HttpError(429, "Reader busy. Retry later.");
         pending.set(id, load(id, article.link).finally(() => pending.delete(id)));
       }
       try {

@@ -804,7 +804,8 @@ export class Store {
       cursor: this.rev,
       reset,
       lastRefreshAt: this.lastRefreshAt,
-      subscriptions: this.subscriptions().map(({ id, title, folder, folders, xmlUrl, htmlUrl, error, updatedAt, alwaysFetchFullText }) => ({
+      subscriptions: this.subscriptions().map(({ id, title, folder, folders, xmlUrl, htmlUrl, error, updatedAt, alwaysFetchFullText, kind }) => ({
+        kind,
         alwaysFetchFullText,
         id,
         title,
