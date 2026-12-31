@@ -54,10 +54,10 @@ export function discoverAreas(doc: Document, savedSelector: string): { areas: Pa
     }
     const selector = parts.join(" > ");
     if (areas.length >= 80 && selector !== savedSelector) continue;
+    if (selector === savedSelector) root = node;
     const sample = elementLabel(node).slice(0, 90);
     if (!sample) continue;
     areas.push({ selector, sample });
-    if (selector === savedSelector) root = node;
   }
 
   return { areas, root };
@@ -67,6 +67,5 @@ export function discoverAreas(doc: Document, savedSelector: string): { areas: Pa
 export function extractMonitorSnapshot(root: Element | null, hasSelector: boolean): { body: string; fingerprint: string } {
   if (!hasSelector || !root) return { body: "", fingerprint: "" };
   const body = elementLabel(root);
-  if (!body) return { body: "", fingerprint: "" };
   return { body, fingerprint: digest(body) };
 }

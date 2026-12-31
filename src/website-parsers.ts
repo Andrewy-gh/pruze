@@ -63,8 +63,8 @@ export function parseJsonFeed(raw: string, entries: Map<string, Entry>, add: Add
   }
 }
 
-/** Parses JSON-LD structured article metadata and XML sitemap `<url><loc>` entries. */
-export function parseStructuredMetadata(doc: Document, entries: Map<string, Entry>, add: AddEntry): void {
+/** Parses JSON-LD structured article metadata. */
+export function parseStructuredMetadata(doc: Document, add: AddEntry): void {
   for (const node of doc.querySelectorAll('script[type="application/ld+json"]')) {
     try {
       const data = JSON.parse(node.textContent || "") as Record<string, unknown>;
@@ -81,28 +81,35 @@ export function parseStructuredMetadata(doc: Document, entries: Map<string, Entr
       /* Ignore malformed publisher metadata. */
     }
   }
-  if (!entries.size) {
-    for (const loc of doc.querySelectorAll("url > loc")) add(elementLabel(loc), "");
-  }
 }
 
 /** Extracts article links from a selected page region or automatic main/article cards. */
 export function parseHtmlArticleList(doc: Document, root: Element, hasSelector: boolean, add: AddEntry): void {
-  const addLink = (a: Element | null) => {
-    if (a && elementLabel(a)) add(URL.parse(a.getAttribute("href")!, doc.baseURI)?.href, elementLabel(a));
+  const navigation = 'nav,[role=navigation],.pagination,.pager,[aria-label*="pagination" i]';
+  const addLink = (a: Element) => {
+    const href = a.getAttribute("href")?.trim();
+    const title = elementLabel(a);
+    if (!href || !title) return false;
+    // Serials also use next/prev on their episode titles.
+    if (!hasSelector && a.matches("[rel~=next i],[rel~=prev i]") &&
+        !a.closest("article,h1,h2,h3") && !a.matches("[rel~=bookmark]")) return false;
+    const url = URL.parse(href, doc.baseURI);
+    if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return false;
+    add(url.href, title);
+    return true;
   };
   if (hasSelector) {
     root.querySelectorAll("a[href]").forEach(addLink);
     return;
   }
   for (const card of root.querySelectorAll("article, main li")) {
-    if (card.closest("nav,[role=navigation]") || card.parentElement?.closest("article, main li")) continue;
-    addLink(
-      card.querySelector("h1 a[href],h2 a[href],h3 a[href],a[rel~=bookmark]") ||
-        card.querySelector("a[href]:not([rel~=author],[rel~=tag])")
-    );
+    if (card.closest(navigation) || card.parentElement?.closest("article, main li")) continue;
+    for (const selector of ["h1 a[href],h2 a[href],h3 a[href],a[rel~=bookmark]", "a[href]:not([rel~=author],[rel~=tag])"]) {
+      const found = Array.from(card.querySelectorAll(selector)).some(a => !a.closest(navigation) && addLink(a));
+      if (found) break;
+    }
   }
   for (const a of root.querySelectorAll("h2 a[href],h3 a[href]")) {
-    if (!a.closest("article,main li,nav,[role=navigation]")) addLink(a);
+    if (!a.closest("article,main li," + navigation)) addLink(a);
   }
 }
