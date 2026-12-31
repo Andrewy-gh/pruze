@@ -8,7 +8,7 @@ import Testing
 private let fixture = """
     {"link":"https://tldr.tech/tech/2026-12-31","partial":true,"sections":[
       {"title":"Science","stories":[{"title":"Lab","link":"https://example.org/lab?utm_source=tldr",
-       "summary":"An editor’s take & caveat.","readingTime":"4 minute read","sponsored":true}]},
+       "summary":"An editor’s take & caveat.","readingTime":"4 minute read","sponsored":true,"references":[{"label":"Details","link":"https://example.org/more"}]}]},
       {"title":"","stories":[{"title":"More","link":"https://example.org/more",
        "summary":"Short.","readingTime":"","sponsored":false}]}]}
     """
@@ -48,6 +48,10 @@ private final class IssueServer: URLProtocol {
     #expect(issue.partial)
     #expect(issue.sections.map(\.title) == ["Science", ""])
     let story = issue.sections[0].stories[0]
+    #expect(story.references?.first?.url?.absoluteString == "https://example.org/more")
+    let fallback = ReaderDocument(article: headline, contentHTML: "<p>Offline</p>", fontSize: 17,
+        font: .system, accentLight: "#000", accentDark: "#fff").html(allowRemoteMedia: false)
+    #expect(fallback.contains("Offline") && !fallback.contains("img-src https:"))
     #expect(story.sponsored && story.readingTime == "4 minute read")
     #expect(story.summary == "An editor’s take & caveat.")
     #expect(story.url?.absoluteString == "https://example.org/lab?utm_source=tldr")

@@ -17,10 +17,18 @@ public struct NewsletterStory: Codable, Sendable, Identifiable {
     public let summary: String
     public let readingTime: String
     public let sponsored: Bool
+    public struct Reference: Codable, Sendable {
+        public let label: String
+        public let link: String
+        public var url: URL? { NewsletterStory.webURL(link) }
+    }
+    public let references: [Reference]?
 
     public var id: String { LinkIdentity(link)?.value ?? link }
 
-    public var url: URL? {
+    public var url: URL? { Self.webURL(link) }
+
+    private static func webURL(_ link: String) -> URL? {
         guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()),
             url.host()?.isEmpty == false, url.user() == nil, url.password() == nil
         else { return nil }
@@ -49,13 +57,14 @@ extension Library {
     }
 
     mutating func pruneNewsletters() {
-        guard let state = newsletters else { return }
-        newsletters?.feeds.formIntersection(subscriptions.filter { $0.kind == "rss" }.map(\.id))
+        guard var state = newsletters else { return }
+        state.feeds.formIntersection(subscriptions.filter { $0.kind == "rss" }.map(\.id))
         let retained = state.issues.filter { id, issue in
             guard let article = articles[id] else { return false }
-            return downloadsIssues(article.subscriptionId) && article.link == issue.link
+            return state.feeds.contains(article.subscriptionId) && article.link == issue.link
         }
-        newsletters?.issues = retained
+        state.issues = retained
+        newsletters = state
     }
 
     public func newsletterIssue(_ id: String) -> NewsletterIssue? {

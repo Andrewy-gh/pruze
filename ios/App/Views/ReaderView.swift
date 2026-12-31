@@ -262,6 +262,8 @@ private struct SafariView: UIViewControllerRepresentable {
 }
 
 private struct NewsletterPage: View {
+    @State private var cachedText: String?
+    @State private var showingFeedText = false
     let article: Article
     let open: (URL) -> Void
     @Environment(AppModel.self) private var model
@@ -284,6 +286,14 @@ private struct NewsletterPage: View {
                         systemImage: "exclamationmark.triangle")
                     if issue == nil, !article.summary.isEmpty { Text(article.summary) }
                     Button("Try Again") { Task { await model.loadIssue(article, retry: true) } }
+                    if cachedText != nil {
+                        Button("Read Downloaded Feed Text") { showingFeedText = true }
+                    }
+                } else {
+                    if model.issueFailures[article.id] != nil {
+                        Text("Refresh incomplete. Showing the downloaded issue.")
+                    }
+                    Button("Refresh Issue") { Task { await model.loadIssue(article, retry: true) } }
                 }
                 if let issue {
                     ForEach(issue.sections.indices, id: \.self) { index in
@@ -299,7 +309,19 @@ private struct NewsletterPage: View {
             }
             .padding()
         }
-        .task(id: article.id) { await model.loadIssue(article) }
+        .task(id: article.id) {
+            cachedText = await model.cachedFeedText(article.id)
+            await model.loadIssue(article)
+            if cachedText == nil { cachedText = await model.cachedFeedText(article.id) }
+        }
+        .sheet(isPresented: $showingFeedText) {
+            if let cachedText {
+                let page = ReaderDocument(article: article, contentHTML: cachedText, fontSize: 17, font: .system,
+                    accentLight: "#0f6b4f", accentDark: "#5fcea6")
+                ArticleWebView(html: page.html(allowRemoteMedia: false), baseURL: article.url,
+                    highlights: article.highlights, open: open, highlight: { model.addHighlight($0, article.id) })
+            }
+        }
     }
 }
 
@@ -329,6 +351,16 @@ struct NewsletterStoryRow: View {
             Text(story.title).font(.headline)
             if !story.readingTime.isEmpty { Text(story.readingTime).font(.caption).foregroundStyle(.secondary) }
             Text(story.summary).font(.system(size: size * scale, design: design)).textSelection(.enabled)
+            if let references = story.references {
+                ForEach(references.indices, id: \.self) { index in
+                    let reference = references[index]
+                    if let url = reference.url {
+                        Button(reference.label, systemImage: "arrow.up.right") {
+                            if let open { open(url) } else { openURL(url) }
+                        }
+                    }
+                }
+            }
             if read { Label("Read", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
             HStack {
                 if let url = story.url {

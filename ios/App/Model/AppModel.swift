@@ -196,17 +196,18 @@ final class AppModel {
     private func downloadForOffline() async {
         guard let client else { return }
         await file.removeContent(except: Set(library.articles.keys))
+        let candidates = library.offlineCandidates()
+        async let ordinary: Void = file.download(candidates) { try await client.content(of: $0) }
         issueFailures = issueFailures.filter { $0.value > Date.now.addingTimeInterval(-3600) }
         for article in library.issueCandidates(excluding: Set(issueFailures.keys)) {
             guard !Task.isCancelled, client.connection == connection else { return }
             await loadIssue(article)
         }
-        let ordinary = library.offlineCandidates().filter { !library.downloadsIssues($0.subscriptionId) }
-        await file.download(ordinary) { try await client.content(of: $0) }
+        await ordinary
     }
 
     private(set) var loadingIssues: Set<String> = []
-    private var issueFailures: [String: Date] = [:]
+    private(set) var issueFailures: [String: Date] = [:]
     private var issueGeneration = UUID()
 
     private func cancelIssueLoads() {
@@ -224,7 +225,7 @@ final class AppModel {
     func loadIssue(_ article: Article, retry: Bool = false) async {
         let id = article.id
         guard let client, library.downloadsIssues(article.subscriptionId),
-            retry || (library.newsletterIssue(id) == nil && (issueFailures[id] ?? .distantPast) < Date.now.addingTimeInterval(-3600)),
+            retry || library.newsletterIssue(id) == nil,
             loadingIssues.insert(id).inserted else { return }
         let generation = issueGeneration
         let epoch = library.epoch
@@ -234,8 +235,13 @@ final class AppModel {
         do {
             let issue = try await client.newsletterIssue(of: article)
             guard generation == issueGeneration, epoch == library.epoch else { return }
-            library.storeIssue(issue, for: article)
-            issueFailures[id] = nil
+            // Keep a previously complete issue if the publisher now yields a partial page.
+            if !issue.partial || library.newsletterIssue(id)?.partial != false {
+                library.storeIssue(issue, for: article)
+                issueFailures[id] = nil
+            } else {
+                issueFailures[id] = .now
+            }
             await saveNow()
         } catch is CancellationError {
         } catch {
@@ -251,6 +257,10 @@ final class AppModel {
     func openedNewsletterStory(_ story: NewsletterStory) {
         library.openedNewsletterStory(story)
         scheduleSave()
+    }
+
+    func cachedFeedText(_ id: String) async -> String? {
+        await file.content(of: id)?.html
     }
 
     func content(of articleId: String) async throws -> String {

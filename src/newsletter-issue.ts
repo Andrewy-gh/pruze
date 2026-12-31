@@ -4,6 +4,7 @@ export interface IssueStory {
   summary: string;
   readingTime: string;
   sponsored: boolean;
+  references: { label: string; link: string }[];
 }
 
 export interface NewsletterIssue {
@@ -46,7 +47,17 @@ export function parseIssue(document: Document, base: string): NewsletterIssue | 
       const readingTime = heading.match(/\((\d+ (?:min(?:ute)?s? read|minutes? watch))\)$/i);
       const sponsored = /\b(?:sponsor(?:ed)?|advertisement)\b/i.test(title) ||
         /\((?:sponsor(?:ed)?|advertisement)\)/i.test(heading);
+      const references: IssueStory["references"] = [];
+      for (const node of body.querySelectorAll("a[href]")) {
+        const raw = node.getAttribute("href")?.trim().replaceAll("&amp;", "&");
+        const url = raw && URL.parse(raw, base);
+        if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
+        if (url.href !== destination.href && !references.some(ref => ref.link === url.href)) {
+          references.push({ label: text(node) || url.hostname, link: url.href });
+        }
+      }
       stories.push({
+        references,
         title: readingTime ? heading.slice(0, readingTime.index).trim() : heading,
         link: destination.href, summary, readingTime: readingTime?.[1] ?? "", sponsored
       });

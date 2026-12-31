@@ -857,7 +857,7 @@ test("issue retrieval requires explicit authenticated POST and leaves the RSS an
       calls++;
       if (calls > 1) throw new ExtractionError("empty");
       return { partial: false, sections: [{ title: "News", stories: [{
-        title: "One", summary: "Text.", readingTime: "", link: "https://example.test/story", sponsored: false
+        title: "One", summary: "Text.", references: [], readingTime: "", link: "https://example.test/story", sponsored: false
       }] }] };
     }
   }).listen(0, "127.0.0.1");

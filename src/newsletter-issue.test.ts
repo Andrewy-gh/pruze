@@ -23,9 +23,9 @@ test("structured issue retains the sponsor lead, editorial text, section order, 
   const result = await extract(lead + news);
   assert.deepEqual(result, { partial: false, sections: [
     { title: "", stories: [{ title: "New tools (Sponsor)", link: "https://sponsor.test/start?id=42&plan=basic",
-      sponsored: true, summary: "Try a different workflow. See terms.", readingTime: "" }] },
+      references: [{ label: "terms", link: "https://example.test/trial" }], sponsored: true, summary: "Try a different workflow. See terms.", readingTime: "" }] },
     { title: "Tools & data", stories: [{ title: "Local maps", link: "https://example.test/story?id=7",
-      sponsored: false, summary: "A map with two layers.", readingTime: "4 minute read" }] }
+      references: [], sponsored: false, summary: "A map with two layers.", readingTime: "4 minute read" }] }
   ] });
 });
 
