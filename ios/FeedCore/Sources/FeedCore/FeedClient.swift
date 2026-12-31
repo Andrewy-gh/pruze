@@ -100,6 +100,21 @@ public struct FeedClient: Sendable {
         return content.html
     }
 
+    /// GET never initiates extraction. Only the visible reader can ask for a POST.
+    public func cachedFullText(of id: String) async throws -> FullText {
+        try await get("api/articles/\(id)/full-text")
+    }
+
+    public func loadFullText(of id: String, refresh: Bool = false) async throws -> FullText {
+        let body: [String: Bool] = refresh ? ["force": true] : [:]
+        let data = try await perform("POST", "api/articles/\(id)/full-text", body: body)
+        return try decode(FullText.self, from: data)
+    }
+
+    public func setAlwaysFetchFullText(_ enabled: Bool, for id: String) async throws {
+        try await perform("PATCH", "api/subscriptions/\(id)", body: ["alwaysFetchFullText": enabled])
+    }
+
     func favicon(_ id: String) async throws -> Data {
         try await data(for: request("GET", "api/subscriptions/\(id)/favicon"))
     }

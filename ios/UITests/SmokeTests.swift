@@ -82,9 +82,12 @@ final class SmokeTests: XCTestCase {
         app.buttons["Read Later"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Remove from Read Later"].waitForExistence(timeout: 5))
 
-        // The next article in the list is one swipe away and is marked read on arrival.
-        app.webViews.firstMatch.swipeLeft()
+        // Swipe the visible page. The pager can preload the next web view before selection.
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["Remove from Read Later"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Read Later"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.webViews.staticTexts["Small type, large consequences"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Mark as Unread"].waitForExistence(timeout: 5))
         keepScreenshot("reader-next")
         // The previous page is still loaded off screen, so swipe the app rather than a web view.
         app.swipeUp()
@@ -98,6 +101,45 @@ final class SmokeTests: XCTestCase {
         keepScreenshot("undo")
         app.buttons["Undo"].tap()
         XCTAssertTrue(app.buttons["Undo"].waitForNonExistence(timeout: 5))
+    }
+
+    func testFullArticleKeepsTheFeedTextAndSurvivesFailedRefresh() {
+        let app = launch("-startPage", "today", "-demo-full-text")
+        openFirstArticle(in: app)
+        func tap(_ label: String) {
+            let button = app.buttons[label]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(label)")
+            XCTAssertTrue(
+                button.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                "Cannot tap \(label) at \(button.frame) in \(app.frame), navigation bar \(app.navigationBars.firstMatch.frame)"
+            )
+            button.tap()
+        }
+        tap("Load Full Article")
+        XCTAssertTrue(app.buttons["Show Feed Text"].waitForExistence(timeout: 5))
+        let extra = app.webViews.staticTexts["The rest of the story"].firstMatch
+        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        keepScreenshot("full-article")
+        tap("Show Feed Text")
+        XCTAssertTrue(extra.waitForNonExistence(timeout: 5))
+        tap("Show Full Article")
+        XCTAssertTrue(extra.waitForExistence(timeout: 5))
+        tap("Full Article Options")
+        tap("Refresh Full Article")
+        XCTAssertTrue(app.staticTexts["The publisher is offline."].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(extra.exists)
+
+        app.swipeLeft()
+        // The first web view stays loaded offscreen. Check the second document itself.
+        let secondTitle = "Small type, large consequences"
+        let second = app.webViews.containing(.staticText, identifier: secondTitle).firstMatch
+        XCTAssertTrue(second.staticTexts[secondTitle].wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.buttons["Load Full Article"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.staticTexts["The publisher is offline."].firstMatch.exists)
+        XCTAssertFalse(second.staticTexts["The rest of the story"].exists)
+        app.swipeRight()
+        XCTAssertTrue(extra.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.buttons["Show Feed Text"].waitForExistence(timeout: 5))
     }
 
     func testTodayMarkReadOffersShownAndAllUnreadCounts() {
@@ -277,8 +319,12 @@ final class SmokeTests: XCTestCase {
         cancelRemoval("Delete Folder", on: "Food", in: app)
 
         app.navigationBars["Food"].buttons["Feeds"].tap()
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let delete = app.buttons["Delete"].firstMatch
         folder.swipeLeft()
-        app.buttons["Delete"].tap()
+        if !delete.waitForExistence(timeout: 3) { folder.swipeLeft() }
+        XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        delete.tap()
         XCTAssertTrue(app.buttons["Delete Folder"].waitForExistence(timeout: 5))
         cancelRemoval("Delete Folder", on: "Feeds", in: app)
         XCTAssertTrue(folder.exists)

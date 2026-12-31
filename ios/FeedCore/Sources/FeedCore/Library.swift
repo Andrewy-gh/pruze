@@ -81,6 +81,11 @@ public struct Library: Codable, Sendable {
     /// Actions the server has not confirmed yet, oldest first.
     public private(set) var pending: [SyncAction] = []
 
+    // Optional so libraries saved before these preferences still decode.
+    private var fullTextEdits: [String: Bool]?
+    public var pendingChangeCount: Int { pending.count + pendingFullText.count }
+    public var pendingFullText: [String: Bool] { fullTextEdits ?? [:] }
+
     /// Not saved with the library: the app sets it from the user's settings.
     public var shorts = ShortsFilter()
 
@@ -131,7 +136,7 @@ public struct Library: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, histories, protectedUnread, separatedLinks, sourceReads, inheritedReads
-        case newsletters
+        case newsletters, fullTextEdits
     }
 
     public static let articleLimit = 5000
@@ -173,11 +178,24 @@ public struct Library: Codable, Sendable {
         pending.removeAll { ids.contains($0.id) }
     }
 
+    public mutating func setAlwaysFetchFullText(_ enabled: Bool, for id: String) {
+        guard let index = subscriptions.firstIndex(where: { $0.id == id }) else { return }
+        subscriptions[index].alwaysFetchFullText = enabled
+        if fullTextEdits == nil { fullTextEdits = [:] }
+        fullTextEdits?[id] = enabled
+    }
+
+    public mutating func confirmFullText(_ sent: Bool, for id: String) {
+        // Do not clear an edit made while the PATCH was in flight.
+        if fullTextEdits?[id] == sent { fullTextEdits?[id] = nil }
+    }
+
     /// Drops unsent actions when `response` comes from a different server than this library. The
     /// same server at a new address has the same epoch, and a rebuilt one keeps its address.
     public mutating func leavePendingBehind(for response: SyncResponse, sameAddress: Bool) {
         if !sameAddress, !epoch.isEmpty, response.epoch != epoch {
             pending = []
+            fullTextEdits = nil
             separatedLinks = nil
             newsletters = nil
             histories = nil
@@ -208,6 +226,11 @@ public struct Library: Codable, Sendable {
         cursor = response.cursor
         lastRefreshAt = response.lastRefreshAt
         subscriptions = response.subscriptions
+        if !pendingFullText.isEmpty {
+            let edits = pendingFullText
+            fullTextEdits = nil
+            for (id, enabled) in edits { setAlwaysFetchFullText(enabled, for: id) }
+        }
         boards = response.boards
         favoriteKeys = response.favorites
         for article in response.articles { articles[article.id] = article }

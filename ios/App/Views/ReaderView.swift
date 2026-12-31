@@ -9,6 +9,7 @@ struct ReaderView: View {
 
     @Environment(AppModel.self) private var model
     @State private var current: String?
+    @State private var pages: [DocumentID: ReadingMode] = [:]
     @State private var sheet: ArticleSheet?
     @State private var link: WebLink?
     @AppStorage(SettingsKey.readerScale) private var scale = 1.0
@@ -18,11 +19,43 @@ struct ReaderView: View {
     private var article: Article? { model.article(current ?? route.start) }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Keep one control bar above the pager, outside its scrolling and hit-testing bounds.
+            if let article, let url = article.url, model.supportsFullText, !model.library.downloadsIssues(article.subscriptionId) {
+                let key = DocumentID(article)
+                FullTextBar(article: article, url: url, mode: Binding(
+                    get: { pages[key] ?? ReadingMode() },
+                    set: { pages[key] = $0 }
+                )) { link = WebLink(url: $0) }
+                .id(key)
+            }
+            pager
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar { toolbar }
+        .onAppear { if current == nil { current = route.start } }
+        .onChange(of: current, initial: true) { _, id in
+            if let id { model.setRead(true, id) }
+            // Keep adjacent documents loaded when swiping back, without retaining the whole feed.
+            if let index = route.ids.firstIndex(of: id ?? route.start) {
+                let nearby = route.ids[max(0, index - 1)...min(route.ids.count - 1, index + 1)]
+                pages = pages.filter { nearby.contains($0.key.articleID) }
+            }
+        }
+        .sheet(item: $sheet) { $0 }
+        .sheet(item: $link) { SafariView(url: $0.url, usesReader: safariReader).ignoresSafeArea() }
+    }
+
+    private var pager: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(route.ids, id: \.self) { id in
-                    ReaderPage(articleId: id) { link = WebLink(url: $0) }
+                    let selected = (current ?? route.start) == id
+                    ReaderPage(articleId: id, mode: model.article(id).flatMap { pages[DocumentID($0)] }) { link = WebLink(url: $0) }
                         .containerRelativeFrame([.horizontal, .vertical])
+                        .accessibilityHidden(!selected)
+                        .id(id)
                 }
             }
             .scrollTargetLayout()
@@ -30,15 +63,6 @@ struct ReaderView: View {
         .scrollTargetBehavior(.paging)
         .scrollIndicators(.hidden)
         .scrollPosition(id: $current)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbar { toolbar }
-        .onAppear { if current == nil { current = route.start } }
-        .onChange(of: current, initial: true) { _, id in
-            if let id { model.setRead(true, id) }
-        }
-        .sheet(item: $sheet) { $0 }
-        .sheet(item: $link) { SafariView(url: $0.url, usesReader: safariReader).ignoresSafeArea() }
     }
 
     @ToolbarContentBuilder
@@ -94,9 +118,52 @@ private struct WebLink: Identifiable {
     var id: URL { url }
 }
 
+// Publisher links can change without the article ID changing.
+private struct DocumentID: Hashable {
+    let articleID: String
+    let link: String
+
+    init(_ article: Article) {
+        articleID = article.id
+        link = article.link
+    }
+}
+
+private struct ReadingMode {
+    var fullText: FullText?
+    var showFeed = false
+}
+
 private struct ReaderPage: View {
     var articleId: String
+    var mode: ReadingMode?
     var open: (URL) -> Void
+
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let article = model.article(articleId) {
+            let document = DocumentID(article)
+            if model.library.downloadsIssues(article.subscriptionId) {
+                NewsletterPage(article: article, open: open)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(document)
+            } else {
+                ReaderBody(article: article, fullHTML: mode?.showFeed == true ? nil : mode?.fullText?.html, open: open)
+                    .id(document)
+            }
+        } else {
+            ContentUnavailableView(
+                "Article Removed", systemImage: "doc", description: Text("Its feed is no longer followed."))
+        }
+    }
+}
+
+private struct ReaderBody: View {
+    var article: Article
+    var fullHTML: String?
+    var open: (URL) -> Void
+    private var articleId: String { article.id }
 
     @Environment(AppModel.self) private var model
     @AppStorage(SettingsKey.readerScale) private var scale = 1.0
@@ -106,43 +173,37 @@ private struct ReaderPage: View {
     @State private var failure: String?
 
     var body: some View {
-        Group {
-            if let article = model.article(articleId) {
-                if model.library.downloadsIssues(article.subscriptionId) {
-                    NewsletterPage(article: article, open: open)
-                } else if let content {
-                    ArticleWebView(
-                        html: document(article, content), baseURL: article.url, highlights: article.highlights, open: open,
-                        highlight: { model.addHighlight($0, articleId) })
-                } else if let failure {
-                    ContentUnavailableView {
-                        Label("Article Text Not Downloaded", systemImage: "arrow.down.circle.dotted")
-                    } description: {
-                        Text("\(article.summary)\n\n\(failure)")
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }.buttonStyle(.borderedProminent).tint(.deepGreen)
-                        if let url = article.url { Button("Open Website") { open(url) } }
-                    }
-                } else {
-                    ProgressView()
-                }
-            } else {
-                ContentUnavailableView(
-                    "Article Removed", systemImage: "doc", description: Text("Its feed is no longer followed."))
+        readingArea(article)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task { if content == nil { await load() } }
+    }
+
+    @ViewBuilder
+    private func readingArea(_ article: Article) -> some View {
+        if let content = fullHTML ?? content {
+            ArticleWebView(
+                html: document(article, content), baseURL: article.url, highlights: article.highlights, open: open,
+                highlight: { model.addHighlight($0, articleId) })
+        } else if let failure {
+            ContentUnavailableView {
+                Label("Article Text Not Downloaded", systemImage: "arrow.down.circle.dotted")
+            } description: {
+                Text("\(article.summary)\n\n\(failure)")
+            } actions: {
+                Button("Try Again") { Task { await load() } }.buttonStyle(.borderedProminent).tint(.deepGreen)
+                if let url = article.url { Button("Open Website") { open(url) } }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: model.article(articleId).map { model.library.downloadsIssues($0.subscriptionId) }) {
-            if let article = model.article(articleId), !model.library.downloadsIssues(article.subscriptionId), content == nil {
-                await load()
-            }
+        } else {
+            ProgressView()
         }
     }
 
     private func load() async {
         failure = nil
         do {
-            content = try await model.content(of: articleId)
+            let html = try await model.content(of: articleId)
+            try Task.checkCancellation()
+            content = html
         } catch is CancellationError {
         } catch {
             failure = error.localizedDescription
@@ -154,6 +215,109 @@ private struct ReaderPage: View {
             article: article, contentHTML: content, fontSize: (bodySize * scale).rounded(), font: font,
             accentLight: "#0f6b4f", accentDark: "#5fcea6"
         ).html(nonce: "reader")
+    }
+}
+
+private struct FullTextBar: View {
+    var article: Article
+    var url: URL
+    @Binding var mode: ReadingMode
+    var open: (URL) -> Void
+
+    @Environment(AppModel.self) private var model
+    @State private var loadingFullText = false
+    @State private var fullTextError: String?
+    @State private var manualRequest: FullTextRequest?
+
+    private enum FullTextRequest: Equatable {
+        case open(always: Bool, version: String?)
+        case load(UUID, refresh: Bool)
+    }
+
+    var body: some View {
+        let feed = model.library.subscription(article.subscriptionId)
+        let always = feed?.alwaysFetchFullText == true
+        let request = manualRequest ?? .open(always: always, version: article.fullTextVersion)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if loadingFullText {
+                    ProgressView("Loading Full Article…")
+                } else if mode.fullText != nil {
+                    Button(mode.showFeed ? "Show Full Article" : "Show Feed Text") {
+                        mode.showFeed.toggle()
+                        fullTextError = nil
+                    }
+                } else {
+                    Button("Load Full Article") { manualRequest = .load(UUID(), refresh: false) }
+                }
+                Spacer()
+                Menu("Full Article Options", systemImage: "ellipsis.circle") {
+                    if let feed {
+                        Toggle("Always for This Feed", isOn: Binding {
+                            feed.alwaysFetchFullText
+                        } set: { enabled in
+                            manualRequest = nil
+                            if enabled { mode.showFeed = false }
+                            model.setAlwaysFetchFullText(enabled, for: feed.id)
+                        })
+                    }
+                    if mode.fullText != nil {
+                        Button("Refresh Full Article", systemImage: "arrow.clockwise") {
+                            manualRequest = .load(UUID(), refresh: true)
+                        }
+                        .disabled(loadingFullText)
+                    }
+                    Button("Open Website", systemImage: "safari") { open(url) }
+                }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            if let fullTextError {
+                Text(fullTextError).foregroundStyle(.secondary)
+                Button("Open Website") { open(url) }
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 20)
+        .fixedSize(horizontal: false, vertical: true)
+        .task(id: request) {
+            await loadFullText(article, request: request)
+        }
+    }
+
+    private func loadFullText(_ article: Article, request: FullTextRequest) async {
+        fullTextError = nil
+        loadingFullText = false
+        let cacheOnly: Bool
+        let refresh: Bool
+        switch request {
+        case .open(let always, let version):
+            let saved = await model.savedFullText(of: article)
+            guard !Task.isCancelled else { return }
+            if let saved { mode.fullText = saved }
+            if let version {
+                guard saved?.version != version else { return }
+                cacheOnly = true
+            } else {
+                guard saved == nil, always else { return }
+                cacheOnly = false
+            }
+            refresh = false
+        case .load(_, let force):
+            cacheOnly = false
+            refresh = force
+        }
+        loadingFullText = true
+        defer { if !Task.isCancelled { loadingFullText = false } }
+        do {
+            let text = try await model.fullText(of: article, cacheOnly: cacheOnly, refresh: refresh)
+            try Task.checkCancellation()
+            mode.fullText = text
+            if case .load = request { mode.showFeed = false }
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { fullTextError = error.localizedDescription }
+        }
     }
 }
 
