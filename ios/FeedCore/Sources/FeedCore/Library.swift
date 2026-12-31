@@ -84,8 +84,11 @@ public struct Library: Codable, Sendable {
     /// Not saved with the library: the app sets it from the user's settings.
     public var shorts = ShortsFilter()
 
+    var histories: [String: FeedHistory]?
+    var protectedUnread: Set<String>?
+
     private enum CodingKeys: String, CodingKey {
-        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending
+        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, histories, protectedUnread
     }
 
     public static let articleLimit = 5000
@@ -113,7 +116,8 @@ public struct Library: Codable, Sendable {
         if !sameAddress, !epoch.isEmpty, response.epoch != epoch { pending = [] }
     }
 
-    public mutating func merge(_ response: SyncResponse) {
+    public mutating func merge(_ response: SyncResponse, now: Date = .now) {
+        if epoch != response.epoch { histories = nil; protectedUnread = nil }
         if response.reset { articles = [:] }
         epoch = response.epoch
         cursor = response.cursor
@@ -130,7 +134,8 @@ public struct Library: Codable, Sendable {
         }
         // The response may predate actions taken while it was in flight.
         for action in pending { apply(action) }
-        prune()
+        updateHistory(now: now)
+        prune(now: now)
     }
 
     /// Above `limit` ordinary articles, drops the oldest that are not waiting to be read, then the
@@ -142,8 +147,9 @@ public struct Library: Codable, Sendable {
         let ordinary = articles.values.filter { !$0.isKept }
         guard ordinary.count > limit else { return }
         let cutoff = now.addingTimeInterval(-Self.unreadWindow).milliseconds
+        let protected = protectedUnread ?? []
         let isWaiting = { (article: Article) in
-            article.countsAsUnread && (article.timestamp >= cutoff || article.readAt > 0)
+            article.countsAsUnread && (article.timestamp >= cutoff || article.readAt > 0 || protected.contains(article.id))
         }
         let waiting = ordinary.filter(isWaiting).count
         let rest = ordinary.filter { !isWaiting($0) }
@@ -237,9 +243,11 @@ public struct Library: Codable, Sendable {
     }
 
     public func articles(
-        in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false, now: Date = .now
+        in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false, streamFilter: StreamFilter = .latest, now: Date = .now
     ) -> [Article] {
-        let matches = articles.values.filter(filter(for: scope, unreadOnly: unreadOnly, now: now))
+        let included = streamFilter == .latest ? nil : feedIDs(matching: streamFilter, now: now)
+        let matchesScope = filter(for: scope, unreadOnly: unreadOnly, now: now)
+        let matches = articles.values.filter { matchesScope($0) && included?.contains($0.subscriptionId) != false }
         switch scope {
         case .readLater:
             return matches.sorted { ($0.savedAt, $0.id) > ($1.savedAt, $1.id) }
@@ -282,14 +290,16 @@ public struct Library: Codable, Sendable {
     }
 
     /// Unread articles stop counting after 30 days so a busy feed can't grow without end. Feeds
-    /// marked as favorites, and articles the user returned to unread, keep counting. Nothing is
+    /// marked as favorites, protected quiet posts, and articles the user returned to unread, keep counting. Nothing is
     /// recorded as read: Reading State only ever holds what the user did.
     private func unreadTest(now: Date) -> (Article) -> Bool {
         let cutoff = now.addingTimeInterval(-Self.unreadWindow).milliseconds
         let favorites = Set(favoriteKeys)
+        let protected = protectedUnread ?? []
         return { article in
             article.countsAsUnread
-                && (article.timestamp >= cutoff || article.readAt > 0 || favorites.contains("feed:\(article.subscriptionId)"))
+                && (article.timestamp >= cutoff || article.readAt > 0 || protected.contains(article.id)
+                    || favorites.contains("feed:\(article.subscriptionId)"))
         }
     }
 

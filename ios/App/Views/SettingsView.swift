@@ -38,7 +38,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Mark Read While Scrolling", isOn: $markOnScroll)
             } footer: {
-                Text("Applies to All Articles and Everything from Today. The Today tab’s folder previews stay unread as you scroll.")
+                Text("Applies to All Articles and Everything from Today. Quiet posts and the Today tab’s folder previews stay unread as you scroll.")
             }
             Section {
                 Toggle("Hide YouTube Shorts", isOn: Binding { model.library.shorts.isOn } set: { model.setHidesShorts($0) })
