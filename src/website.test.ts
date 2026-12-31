@@ -327,3 +327,8 @@ test("malformed mixed XML retains readable sitemap locations", () => {
   const result = extractSite(xml, { ...rule, selector: "" });
   assert.equal(result.entries[0].link, rule.url + "a?x=1&y=2");
 });
+
+test("automatic discovery keeps serial headlines outside pagination", () => {
+  const html = '<article><h2><a rel="next" href="/2">Episode 2</a></h2></article>';
+  assert.deepEqual(extractSite(html, { ...rule, selector: "" }).entries.map(e => e.link), [rule.url + "2"]);
+});
