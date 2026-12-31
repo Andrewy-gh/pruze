@@ -43,7 +43,8 @@ struct FeedHistory: Codable, Sendable {
     mutating func record(_ article: Article, now: Milliseconds) {
         let date = article.timestamp
         guard date > 0, date <= now else { return }
-        earliest = min(earliest ?? date, date)
+        // Saves and annotations survive pruning and cannot establish continuous coverage.
+        if !article.isKept { earliest = min(earliest ?? date, date) }
         if date > now - 90 * Self.day { dates[article.id] = date }
     }
 

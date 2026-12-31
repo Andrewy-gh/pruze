@@ -88,3 +88,29 @@ private func fixture(_ feeds: [Subscription], _ posts: [Article]) -> Library {
     #expect(library.feedIDs(matching: .quiet, now: clock).isEmpty)
     #expect(library.unreadCounts(now: clock).total == 1)
 }
+
+@Test func rebuildingSameServerPreservesQuietPreferencesButSwitchingLibrariesDoesNot() {
+    let feed = source("a")
+    let posts = [post("a", 1, days: 40)]
+    var library = fixture([feed], posts)
+    library.setBandOverride(.occasional, for: feed.id, now: clock)
+    let rebuilt = SyncResponse(epoch: "two", cursor: 1, reset: true, subscriptions: [feed], articles: posts)
+    library.merge(rebuilt, now: clock)
+    #expect(library.bandOverride(for: feed.id) == .occasional)
+    #expect(library.unreadCounts(now: clock).total == 1)
+    let other = SyncResponse(epoch: "three", cursor: 1, reset: true, subscriptions: [feed], articles: posts)
+    library.leavePendingBehind(for: other, sameAddress: false)
+    library.merge(other, now: clock)
+    #expect(library.bandOverride(for: feed.id) == nil)
+    #expect(library.unreadCounts(now: clock).total == 0)
+}
+
+@Test func retainedSaveDoesNotEstablishCoverageOfPrunedHistory() {
+    let feed = source("a")
+    var old = post("a", -1, days: 120)
+    old.isSaved = true
+    let recent = (0..<14).map { post("a", $0, days: Double($0)) }
+    let library = fixture([feed], recent + [old])
+    #expect(library.activity(of: feed, now: clock) == .insufficient)
+    #expect(library.canMarkOnScroll(recent[0], in: .all, now: clock))
+}

@@ -113,11 +113,14 @@ public struct Library: Codable, Sendable {
     /// Drops unsent actions when `response` comes from a different server than this library. The
     /// same server at a new address has the same epoch, and a rebuilt one keeps its address.
     public mutating func leavePendingBehind(for response: SyncResponse, sameAddress: Bool) {
-        if !sameAddress, !epoch.isEmpty, response.epoch != epoch { pending = [] }
+        if !sameAddress, !epoch.isEmpty, response.epoch != epoch {
+            pending = []
+            histories = nil
+            protectedUnread = nil
+        }
     }
 
     public mutating func merge(_ response: SyncResponse, now: Date = .now) {
-        if epoch != response.epoch { histories = nil; protectedUnread = nil }
         if response.reset { articles = [:] }
         epoch = response.epoch
         cursor = response.cursor

@@ -121,6 +121,7 @@ struct EditFeedView: View {
     @State private var failure: String?
     @State private var band: FeedBand?
     @State private var favorite = false
+    @State private var initialFavorite = false
 
     var body: some View {
         Form {
@@ -161,6 +162,7 @@ struct EditFeedView: View {
             folder = feed.folder
             band = model.library.bandOverride(for: feed.id)
             favorite = model.library.favorites.contains(.feed(feed.id))
+            initialFavorite = favorite
         }
         .failureAlert($failure)
     }
@@ -175,7 +177,7 @@ struct EditFeedView: View {
                         try await $0.update(feed.id, title: title, folder: folder == feed.folder ? nil : folder)
                     }
                 }
-                if favorite != model.library.favorites.contains(.feed(feed.id)) {
+                if favorite != initialFavorite, favorite != model.library.favorites.contains(.feed(feed.id)) {
                     model.toggleFavorite(.feed(feed.id))
                 }
                 model.setBandOverride(band, for: feed.id)
