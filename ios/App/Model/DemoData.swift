@@ -13,6 +13,19 @@
             <p>Then try it with a long name, a missing picture and no connection.</p>
             """
 
+        // The server has edited the headline but hasn't seen the offline save yet.
+        static func incrementalUpdate(for article: Article, in library: Library) -> SyncResponse {
+            var remote = article
+            remote.title = "The second draft revisited"
+            remote.isSaved = false
+            remote.savedAt = 0
+            return SyncResponse(
+                epoch: library.epoch, cursor: library.cursor + 1, reset: false,
+                lastRefreshAt: library.lastRefreshAt, subscriptions: library.subscriptions,
+                boards: library.boards, favorites: library.favorites.compactMap(\.favoriteKey),
+                articles: [remote])
+        }
+
         static var library: Library {
             let feeds = [
                 ("f1", "Interface Notes", "Design"), ("f2", "The Slow Build", "Design"),

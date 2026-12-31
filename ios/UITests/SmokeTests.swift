@@ -39,6 +39,37 @@ final class SmokeTests: XCTestCase {
         app.tabBars.buttons[name].firstMatch
     }
 
+    func testOfflineSaveSurvivesIncrementalSync() {
+        let app = launch(layout: "titles", "-startPage", "today", "-markOnScroll", "NO", "-demoIncrementalSync")
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 10))
+        openFirstArticle(in: app)
+        XCTAssertTrue(app.webViews.staticTexts["Start with the decision"].firstMatch.waitForExistence(timeout: 10))
+
+        let toolbarSave = app.toolbars.buttons["Read Later"].firstMatch
+        let save = toolbarSave.exists ? toolbarSave : app.buttons["Read Later"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(app.buttons["Remove from Read Later"].firstMatch.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 5))
+
+        // iPad can expose the top tab buttons outside a tab bar.
+        let savedTab = tab("Read Later", in: app)
+        let saved = savedTab.exists ? savedTab : app.buttons["Read Later"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        saved.tap()
+        XCTAssertTrue(app.navigationBars["Read Later"].waitForExistence(timeout: 5))
+
+        // Only the incoming row has this title, and only pending replay keeps it saved.
+        let updatedTitle = "The second draft revisited"
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", updatedTitle)).firstMatch
+        let title = app.staticTexts[updatedTitle].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10) || title.exists)
+        if row.exists { row.tap() } else { title.tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Start with the decision"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Remove from Read Later"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testReadSaveAndUndo() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 10))
