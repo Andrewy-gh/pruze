@@ -29,6 +29,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
       - name: Test FeedCore
         if: matrix.device == 'iPhone'
         run: swift test --package-path FeedCore
@@ -55,9 +57,10 @@ jobs:
           fi
           echo "Selected simulator (UDID, model, iOS): $device"
           udid=$(cut -f1 <<< "$device")
-          # Keep the full iPhone suite. Only the cross-device smoke test runs on iPad.
+          # Exercise all iPad tests when a PR changes the suite, or on manual runs.
           args=(test -project Pruze.xcodeproj -scheme Pruze -configuration Debug)
-          if [[ "$DEVICE" == iPad ]]; then
+          if [[ "$DEVICE" == iPad && "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet HEAD^1 HEAD -- UITests/; then
             args+=("-only-testing:PruzeUITests/SmokeTests/testOfflineSaveSurvivesIncrementalSync")
           fi
           xcodebuild "${args[@]}" -destination "platform=iOS Simulator,id=$udid" \

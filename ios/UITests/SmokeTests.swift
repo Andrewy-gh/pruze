@@ -36,7 +36,9 @@ final class SmokeTests: XCTestCase {
     }
 
     private func tab(_ name: String, in app: XCUIApplication) -> XCUIElement {
-        app.tabBars.buttons[name].firstMatch
+        // iPad can expose floating tab buttons outside the tab bar.
+        let tabButton = app.tabBars.buttons[name].firstMatch
+        return tabButton.exists ? tabButton : app.buttons[name].firstMatch
     }
 
     func testOfflineSaveSurvivesIncrementalSync() {
@@ -53,9 +55,7 @@ final class SmokeTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 5))
 
-        // iPad can expose the top tab buttons outside a tab bar.
-        let savedTab = tab("Read Later", in: app)
-        let saved = savedTab.exists ? savedTab : app.buttons["Read Later"].firstMatch
+        let saved = tab("Read Later", in: app)
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         saved.tap()
         XCTAssertTrue(app.navigationBars["Read Later"].waitForExistence(timeout: 5))

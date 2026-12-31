@@ -131,6 +131,7 @@ private struct DocumentID: Hashable {
 
 private struct ReadingMode {
     var fullText: FullText?
+    var savedOffline = true
     var showFeed = false
 }
 
@@ -272,6 +273,9 @@ private struct FullTextBar: View {
                 .labelStyle(.iconOnly)
                 .frame(minWidth: 44, minHeight: 44)
             }
+            if !mode.savedOffline && !mode.showFeed {
+                Text("This version couldn’t be saved for offline reading.").foregroundStyle(.secondary)
+            }
             if let fullTextError {
                 Text(fullTextError).foregroundStyle(.secondary)
                 Button("Open Website") { open(url) }
@@ -294,7 +298,11 @@ private struct FullTextBar: View {
         case .open(let always, let version):
             let saved = await model.savedFullText(of: article)
             guard !Task.isCancelled else { return }
-            if let saved { mode.fullText = saved }
+            // Reopening a page must not replace a newer in-memory result with the old disk copy.
+            if let saved, mode.savedOffline || saved == mode.fullText || saved.extractedAt > (mode.fullText?.extractedAt ?? 0) {
+                mode.fullText = saved
+                mode.savedOffline = true
+            }
             if let version {
                 guard saved?.version != version else { return }
                 cacheOnly = true
@@ -310,9 +318,10 @@ private struct FullTextBar: View {
         loadingFullText = true
         defer { if !Task.isCancelled { loadingFullText = false } }
         do {
-            let text = try await model.fullText(of: article, cacheOnly: cacheOnly, refresh: refresh)
+            let result = try await model.fullText(of: article, cacheOnly: cacheOnly, refresh: refresh)
             try Task.checkCancellation()
-            mode.fullText = text
+            mode.fullText = result.text
+            mode.savedOffline = result.savedOffline
             if case .load = request { mode.showFeed = false }
         } catch is CancellationError {
         } catch {

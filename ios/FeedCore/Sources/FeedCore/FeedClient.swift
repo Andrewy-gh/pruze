@@ -243,3 +243,27 @@ public struct FeedClient: Sendable {
         }
     }
 }
+
+/// Keep individual PATCH failures separate from a failed library exchange.
+public struct FullTextPreferenceSync: Sendable {
+    private var failures: [String: FeedError] = [:]
+
+    public init() {}
+
+    /// Only successful PATCHes can be confirmed against the current local edit.
+    public mutating func send(_ enabled: Bool, for id: String, using client: FeedClient) async throws -> Bool {
+        do {
+            try await client.setAlwaysFetchFullText(enabled, for: id)
+            return true
+        } catch let error as FeedError where !error.affectsEveryRequest {
+            failures[id] = error
+            return false
+        }
+    }
+
+    /// A removed subscription loses its queued edit during merge.
+    public func merge(_ response: SyncResponse, into library: inout Library) -> FeedError? {
+        library.merge(response)
+        return failures.first { library.pendingFullText[$0.key] != nil }?.value
+    }
+}
