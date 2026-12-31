@@ -130,12 +130,15 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(extra.exists)
 
         app.swipeLeft()
-        XCTAssertTrue(app.webViews.staticTexts["Small type, large consequences"].firstMatch.waitForExistence(timeout: 10))
+        // The first web view stays loaded offscreen. Check the second document itself.
+        let secondTitle = "Small type, large consequences"
+        let second = app.webViews.containing(.staticText, identifier: secondTitle).firstMatch
+        XCTAssertTrue(second.staticTexts[secondTitle].wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(app.buttons["Load Full Article"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(app.staticTexts["The publisher is offline."].firstMatch.exists)
-        XCTAssertFalse(extra.exists)
+        XCTAssertFalse(second.staticTexts["The rest of the story"].exists)
         app.swipeRight()
-        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        XCTAssertTrue(extra.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(app.buttons["Show Feed Text"].waitForExistence(timeout: 5))
     }
 
@@ -281,8 +284,12 @@ final class SmokeTests: XCTestCase {
         cancelRemoval("Delete Folder", on: "Food", in: app)
 
         app.navigationBars["Food"].buttons["Feeds"].tap()
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let delete = app.buttons["Delete"].firstMatch
         folder.swipeLeft()
-        app.buttons["Delete"].tap()
+        if !delete.waitForExistence(timeout: 3) { folder.swipeLeft() }
+        XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        delete.tap()
         XCTAssertTrue(app.buttons["Delete Folder"].waitForExistence(timeout: 5))
         cancelRemoval("Delete Folder", on: "Feeds", in: app)
         XCTAssertTrue(folder.exists)
