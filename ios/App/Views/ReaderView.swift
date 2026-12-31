@@ -108,7 +108,9 @@ private struct ReaderPage: View {
     var body: some View {
         Group {
             if let article = model.article(articleId) {
-                if let content {
+                if model.library.downloadsIssues(article.subscriptionId) {
+                    NewsletterPage(article: article, open: open)
+                } else if let content {
                     ArticleWebView(
                         html: document(article, content), baseURL: article.url, highlights: article.highlights, open: open,
                         highlight: { model.addHighlight($0, articleId) })
@@ -130,7 +132,11 @@ private struct ReaderPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { if content == nil { await load() } }
+        .task(id: model.article(articleId).map { model.library.downloadsIssues($0.subscriptionId) }) {
+            if let article = model.article(articleId), !model.library.downloadsIssues(article.subscriptionId), content == nil {
+                await load()
+            }
+        }
     }
 
     private func load() async {
@@ -253,4 +259,92 @@ private struct SafariView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
+private struct NewsletterPage: View {
+    let article: Article
+    let open: (URL) -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let issue = model.library.newsletterIssue(article.id)
+        let read = model.library.readNewsletterLinks
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                Text(article.feedTitle).font(.subheadline).foregroundStyle(.secondary)
+                Text(article.title).font(.title.bold())
+                if let url = article.url {
+                    Button("Open Original Issue", systemImage: "safari") { open(url) }
+                }
+                if model.loadingIssues.contains(article.id) {
+                    ProgressView("Downloading issue…")
+                } else if issue?.partial != false {
+                    Label(issue == nil ? "Full issue unavailable. Try again or open the original." :
+                        "Some stories are missing. Open the original for the full issue.",
+                        systemImage: "exclamationmark.triangle")
+                    if issue == nil, !article.summary.isEmpty { Text(article.summary) }
+                    Button("Try Again") { Task { await model.loadIssue(article, retry: true) } }
+                }
+                if let issue {
+                    ForEach(issue.sections.indices, id: \.self) { index in
+                        let section = issue.sections[index]
+                        if !section.title.isEmpty { Text(section.title).font(.title2.bold()) }
+                        ForEach(section.stories.indices, id: \.self) { position in
+                            let story = section.stories[position]
+                            NewsletterStoryRow(story: story, read: read.contains(story.id), open: open)
+                            Divider()
+                        }
+                    }
+                }
+            }
+            .padding()
+        }
+        .task(id: article.id) { await model.loadIssue(article) }
+    }
+}
+
+struct NewsletterStoryRow: View {
+    let story: NewsletterStory
+    let read: Bool
+    var open: ((URL) -> Void)? = nil
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @ScaledMetric(relativeTo: .body) private var size = 17.0
+    @AppStorage(SettingsKey.readerScale) private var scale = 1.0
+    @AppStorage(SettingsKey.readerFont) private var font = ReaderFont.system
+
+    private var design: Font.Design {
+        switch font {
+        case .system: .default
+        case .serif: .serif
+        case .rounded: .rounded
+        case .monospaced: .monospaced
+        }
+    }
+
+    var body: some View {
+        let saved = model.library.savedNewsletterStories.contains { $0.id == story.id }
+        VStack(alignment: .leading, spacing: 8) {
+            if story.sponsored { Text("Sponsored").font(.subheadline.bold()) }
+            Text(story.title).font(.headline)
+            if !story.readingTime.isEmpty { Text(story.readingTime).font(.caption).foregroundStyle(.secondary) }
+            Text(story.summary).font(.system(size: size * scale, design: design)).textSelection(.enabled)
+            if read { Label("Read", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                if let url = story.url {
+                    Button(url.host() ?? "Open Source", systemImage: "arrow.up.right") {
+                        model.openedNewsletterStory(story)
+                        if let open { open(url) } else { openURL(url) }
+                    }
+                }
+                Spacer()
+                Button(saved ? "Remove Saved Story" : "Save Story on This Device",
+                       systemImage: saved ? "bookmark.fill" : "bookmark") {
+                    model.toggleNewsletterSave(story)
+                }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+            }
+        }
+    }
 }

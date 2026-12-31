@@ -7,6 +7,7 @@ struct ArticleRow: View {
     /// Hidden where every row has the same source.
     var showsSource = true
 
+    @Environment(AppModel.self) private var model
     @AppStorage(SettingsKey.compactRows) private var compact = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var thumbnail = 76.0
@@ -23,13 +24,13 @@ struct ArticleRow: View {
                 HStack(alignment: .top, spacing: 12) {
                     text
                     // At accessibility sizes the words need the width more than the picture does.
-                    if let url = article.imageURL, !typeSize.isAccessibilitySize {
+                    if !model.library.downloadsIssues(article.subscriptionId), let url = article.imageURL, !typeSize.isAccessibilitySize {
                         ArticleImage(url: url).frame(width: min(thumbnail, 110), height: min(thumbnail, 110))
                     }
                 }
             case .cards:
                 VStack(alignment: .leading, spacing: 12) {
-                    if let url = article.imageURL {
+                    if !model.library.downloadsIssues(article.subscriptionId), let url = article.imageURL {
                         ArticleImage(url: url).aspectRatio(16 / 9, contentMode: .fit)
                     }
                     text
