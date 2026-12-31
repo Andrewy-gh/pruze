@@ -1,3 +1,4 @@
+import { parseIssue } from "./newsletter-issue.js";
 import { accessIssue } from "./access.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { Readability } from "@mozilla/readability";
@@ -13,6 +14,12 @@ function extract() {
   const issue = accessIssue(document);
   if (issue) return issue;
   document.querySelectorAll("style,iframe,object,embed,svg,math,form,template,noscript,img,picture,video,audio").forEach(el => el.remove());
+
+  if (workerData.mode === "issue") {
+    const parsed = parseIssue(document, url);
+    if (!parsed) return { code: "empty" };
+    return Buffer.byteLength(JSON.stringify(parsed)) > 512 * 1024 ? { code: "too_large" } : { issue: parsed };
+  }
 
   const article = new Readability(document, { maxElemsToParse: 20000, serializer: el => el }).parse();
   const output = document.createElement("div");

@@ -844,3 +844,35 @@ test("migrates legacy website and mailbox meta entries into stored subscription 
   assert.equal(sync.subscriptions.length, 3);
   assert.ok("xmlUrl" in sync.subscriptions[0]);
 });
+
+test("issue retrieval requires explicit authenticated POST and leaves the RSS and full-text records alone", async t => {
+  const { store, save } = setup();
+  save(feed(item("issue", after)));
+  const original = store.sync("", 0).articles[0];
+  let calls = 0;
+  const app = createAppServer({ store, refresher: new Refresher(store), root: process.cwd(), token: "test",
+    extractIssue: async link => {
+      assert.equal(link, original.link);
+      calls++;
+      if (calls > 1) throw new ExtractionError("empty");
+      return { partial: false, sections: [{ title: "News", stories: [{
+        title: "One", summary: "Text.", readingTime: "", link: "https://example.test/story", sponsored: false
+      }] }] };
+    }
+  }).listen(0, "127.0.0.1");
+  await once(app, "listening");
+  t.after(() => { app.close(); store.close(); });
+  const route = `http://127.0.0.1:${(app.address() as AddressInfo).port}/api/articles/${original.id}/newsletter-issue`;
+  const headers = { authorization: "Bearer test", "content-type": "application/json" };
+  assert.equal((await fetch(route, { method: "POST" })).status, 401);
+  assert.equal((await fetch(route, { headers })).status, 404);
+  assert.equal((await fetch(route, { method: "POST", headers, body: '{"url":"https://other.test"}' })).status, 400);
+  assert.equal(calls, 0);
+  const post = () => fetch(route, { method: "POST", headers, body: "{}" });
+  const issue = await (await post()).json();
+  assert.equal(issue.link, original.link);
+  assert.equal(issue.sections[0].stories[0].summary, "Text.");
+  assert.equal((await post()).status, 422);
+  assert.equal(store.fullText(original.id), null);
+  assert.deepEqual(store.sync("", 0).articles, [original]);
+});
