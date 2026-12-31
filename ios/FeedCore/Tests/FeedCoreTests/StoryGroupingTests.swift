@@ -121,3 +121,76 @@ private let variants = [
     #expect(library.articles.values.allSatisfy { !$0.isRead && $0.readAt == 20 })
     #expect(library.pending.isEmpty)
 }
+
+@Test func eligibleSiblingKeepsOneExpiredStoryVisibleAfterFiltering() throws {
+    let old = [item("a", url, age: 60 * 86400), item("b", url, age: 50 * 86400), item("c", url, age: 40 * 86400)]
+    var snapshot = response(old)
+    snapshot.favorites = ["feed:c"]
+    var library = Library()
+    library.merge(snapshot, now: now)
+    #expect(library.unreadCounts(now: now).total == 1)
+    #expect(library.unreadCounts(now: now).byFolder == ["Art": 1])
+    #expect(library.articles(in: .all, unreadOnly: true, streamFilter: .favorites, now: now).map(\.id) == ["c"])
+    library.setBandOverride(.occasional, for: "b", now: now)
+    library.setBandOverride(.high, for: "a", now: now)
+    let latest = library.stories(in: .all, unreadOnly: true, now: now)
+    #expect(latest.map(\.id) == ["a"])
+    #expect(latest.first?.sources.count == 3)
+    #expect(library.unreadCounts(now: now).total == 1)
+    #expect(library.unreadCounts(now: now).byFolder == ["Art": 1, "Tech": 1])
+    #expect(library.articles(in: .folder("Tech"), unreadOnly: true, now: now).map(\.id) == ["a"])
+    #expect(library.articles(in: .all, unreadOnly: true, streamFilter: .band(.high), now: now).isEmpty)
+    let quiet = library.stories(in: .all, unreadOnly: true, streamFilter: .quiet, now: now)
+    #expect(quiet.first?.sources.map(\.id) == ["b"])
+    let representative = try #require(latest.first?.article)
+    #expect(!library.canMarkOnScroll(representative, in: .all, now: now))
+    #expect(!library.canMarkOnScroll(old[2], in: .today, now: now))
+    #expect(library.attribution(in: .folder("Tech"), streamFilter: .latest, now: now)(representative)?.sources.count == 2)
+    #expect(library.attribution(in: .all, streamFilter: .band(.high), now: now)(representative) == nil)
+    library.separateStory("a")
+    #expect(library.canMarkOnScroll(representative, in: .all, now: now))
+    #expect(library.unreadCounts(now: now).total == 2)
+}
+
+@Test func resetKeepsQuietCopyAndLocalSeparationAcrossOfflineSync() throws {
+    var library = Library()
+    library.merge(response(variants), now: now)
+    library.setBandOverride(.occasional, for: "b", now: now)
+    let revision = library.streamRevision
+    library.merge(response([variants[0]]), now: now)
+    #expect(library.streamRevision != revision)
+    #expect(library.stories(in: .all).first?.sources.map(\.id) == ["a", "b"])
+    #expect(!library.canMarkOnScroll(variants[0], in: .all, now: now))
+    let reset = library.streamRevision
+    library.separateStory("a")
+    #expect(library.streamRevision != reset)
+    library.perform([.read("a", true, at: now), .note("a", "offline")])
+    library = try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(library))
+    library.merge(response(variants), now: now)
+    #expect(library.articles["a"]?.note == "offline")
+    #expect(library.articles["b"]?.isRead == false)
+    #expect(library.articles(in: .all, unreadOnly: true, streamFilter: .quiet, now: now).map(\.id) == ["b"])
+    #expect(library.stories(in: .all).count == 3)
+    var other = response(variants)
+    other.epoch = "other"
+    library.leavePendingBehind(for: other, sameAddress: false)
+    library.merge(other, now: now)
+    #expect(library.stories(in: .all).count == 1)
+    #expect(library.pending.isEmpty)
+}
+
+@Test func cappedResetReplacesReadStoryWithoutRevivingItOrItsOldRecord() {
+    var library = Library()
+    library.merge(response([variants[0]]), now: now)
+    library.perform([.read("a", true, at: now)])
+    library.confirm(library.pending)
+    library.merge(response([variants[1]]), now: now)
+    #expect(library.articles["a"] == nil)
+    #expect(library.articles["b"]?.isRead == true)
+    #expect(library.unreadCounts(now: now).total == 0)
+    #expect(library.pending.isEmpty)
+    var explicit = variants[2]
+    explicit.readAt = now.milliseconds + 1
+    library.merge(response([explicit]), now: now)
+    #expect(library.articles["c"]?.isRead == false)
+}

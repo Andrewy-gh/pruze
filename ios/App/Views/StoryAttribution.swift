@@ -3,7 +3,6 @@ import SwiftUI
 
 struct StoryAttribution: View {
     let story: Story
-    let onSeparate: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -25,7 +24,6 @@ struct StoryAttribution: View {
                 }
                 Button("Keep these articles separate", systemImage: "rectangle.split.2x1") {
                     model.separateStory(story.id)
-                    onSeparate()
                 }
             }
             .font(.subheadline)

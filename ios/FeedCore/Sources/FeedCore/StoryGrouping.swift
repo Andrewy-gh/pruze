@@ -34,6 +34,17 @@ public struct Story: Identifiable, Sendable {
     public let article: Article
     public let sources: [Article]
     public var id: String { article.id }
+
+    // Use the original publication date for expiry, but each source's own
+    // eligibility (including quiet protection, favorites and backfill).
+    static func isUnread(_ sources: [Article], using unread: (Article) -> Bool) -> Bool {
+        guard let first = sources.first else { return false }
+        return sources.contains { source in
+            var candidate = source
+            candidate.timestamp = first.timestamp
+            return unread(candidate)
+        }
+    }
 }
 
 struct StoryIndex: Sendable {
@@ -82,16 +93,38 @@ extension Library {
         }
     }
 
-    public func stories(in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false, now: Date = .now) -> [Story] {
+    private func sourceFilter(in scope: Scope, streamFilter: StreamFilter, now: Date) -> (Article) -> Bool {
+        let included = streamFilter == .latest ? nil : feedIDs(matching: streamFilter, now: now)
+        let matches = filter(for: scope, unreadOnly: false, now: now)
+        return { matches($0) && included?.contains($0.subscriptionId) != false }
+    }
+
+    /// Frozen unread rows still need live attribution after reads or incremental sync.
+    public func attribution(in scope: Scope, streamFilter: StreamFilter, now: Date = .now) -> (Article) -> Story? {
+        switch scope {
+        case .all, .folder: break
+        default: return { _ in nil }
+        }
+        let matches = sourceFilter(in: scope, streamFilter: streamFilter, now: now)
+        let index = storyIndex
+        return { [articles] article in
+            guard let ids = index.members[article.id], matches(article) else { return nil }
+            let sources = ids.compactMap { articles[$0] }.filter(matches)
+            return sources.count > 1 ? Story(article: article, sources: sources) : nil
+        }
+    }
+
+    public func stories(in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false,
+        streamFilter: StreamFilter = .latest, now: Date = .now) -> [Story] {
         switch scope {
         case .all, .folder:
-            let candidates = articles.values.filter(filter(for: scope, unreadOnly: false, now: now))
+            let candidates = articles.values.filter(sourceFilter(in: scope, streamFilter: streamFilter, now: now))
             let unread = unreadTest(now: now)
-            let sorted = grouped(candidates).filter { !unreadOnly || unread($0.article) }
+            let sorted = grouped(candidates).filter { !unreadOnly || Story.isUnread($0.sources, using: unread) }
                 .sorted { Self.newestFirst($0.article, $1.article) }
             return oldestFirst ? sorted.reversed() : sorted
         default:
-            return articles(in: scope, unreadOnly: unreadOnly, oldestFirst: oldestFirst, now: now)
+            return articles(in: scope, unreadOnly: unreadOnly, oldestFirst: oldestFirst, streamFilter: streamFilter, now: now)
                 .map { Story(article: $0, sources: [$0]) }
         }
     }

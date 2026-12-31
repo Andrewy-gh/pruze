@@ -84,6 +84,8 @@ public struct Library: Codable, Sendable {
     /// Not saved with the library: the app sets it from the user's settings.
     public var shorts = ShortsFilter()
 
+    /// Invalidate frozen stream rows even when a full snapshot reuses the cursor.
+    public private(set) var streamRevision = UUID()
     var cachedStories: StoryIndex?
     var separatedLinks: Set<String>?
 
@@ -91,11 +93,15 @@ public struct Library: Codable, Sendable {
         guard let article = articles[id], let link = LinkIdentity(article.link) else { return }
         if separatedLinks == nil { separatedLinks = [] }
         separatedLinks?.insert(link.value)
+        streamRevision = UUID()
         cachedStories = StoryIndex(self)
     }
 
+    var histories: [String: FeedHistory]?
+    var protectedUnread: Set<String>?
+
     private enum CodingKeys: String, CodingKey {
-        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, separatedLinks
+        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, histories, protectedUnread, separatedLinks
     }
 
     public static let articleLimit = 5000
@@ -143,11 +149,22 @@ public struct Library: Codable, Sendable {
         if !sameAddress, !epoch.isEmpty, response.epoch != epoch {
             pending = []
             separatedLinks = nil
+            histories = nil
+            protectedUnread = nil
         }
     }
 
-    public mutating func merge(_ response: SyncResponse) {
-        if response.reset { articles = [:] }
+    public mutating func merge(_ response: SyncResponse, now: Date = .now) {
+        let previous = response.reset && response.epoch == epoch ? articles : [:]
+        if response.reset {
+            streamRevision = UUID()
+            // Initial snapshots are capped. Returned rows below still replace local state.
+            let followed = Set(response.subscriptions.map(\.id))
+            let protected = protectedUnread ?? []
+            articles = articles.filter { id, article in
+                protected.contains(id) && article.countsAsUnread && followed.contains(article.subscriptionId)
+            }
+        }
         epoch = response.epoch
         cursor = response.cursor
         lastRefreshAt = response.lastRefreshAt
@@ -155,6 +172,7 @@ public struct Library: Codable, Sendable {
         boards = response.boards
         favoriteKeys = response.favorites
         for article in response.articles { articles[article.id] = article }
+        if !previous.isEmpty { inheritOmittedReads(from: previous) }
         // Renaming a feed changes the subscription, not each of its articles.
         let titles = Dictionary(subscriptions.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         for (id, article) in articles {
@@ -163,8 +181,28 @@ public struct Library: Codable, Sendable {
         }
         // The response may predate actions taken while it was in flight.
         for action in pending { apply(action) }
-        prune()
+        updateHistory(now: now)
+        prune(now: now)
         rebuildStories()
+    }
+
+    // A capped snapshot can replace every known copy with a new syndication.
+    // Match against the union temporarily, without resurrecting omitted records.
+    private mutating func inheritOmittedReads(from previous: [String: Article]) {
+        var combined = self
+        combined.articles.merge(previous) { current, _ in current }
+        let index = StoryIndex(combined)
+        for (id, members) in index.members where members.first == id {
+            let current = members.compactMap { articles[$0] }
+            guard !current.isEmpty, current.allSatisfy({ previous[$0.id] == nil && $0.readAt == 0 }),
+                let prior = members.compactMap({ previous[$0] }).max(by: { $0.readAt < $1.readAt }),
+                prior.isRead
+            else { continue }
+            for article in current {
+                articles[article.id]?.isRead = true
+                articles[article.id]?.readAt = prior.readAt
+            }
+        }
     }
 
     mutating func rebuildStories() {
@@ -204,8 +242,9 @@ public struct Library: Codable, Sendable {
         let ordinary = articles.values.filter { !$0.isKept }
         guard ordinary.count > limit else { return }
         let cutoff = now.addingTimeInterval(-Self.unreadWindow).milliseconds
+        let protected = protectedUnread ?? []
         let isWaiting = { (article: Article) in
-            article.countsAsUnread && (article.timestamp >= cutoff || article.readAt > 0)
+            article.countsAsUnread && (article.timestamp >= cutoff || article.readAt > 0 || protected.contains(article.id))
         }
         let waiting = ordinary.filter(isWaiting).count
         let rest = ordinary.filter { !isWaiting($0) }
@@ -299,14 +338,16 @@ public struct Library: Codable, Sendable {
     }
 
     public func articles(
-        in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false, now: Date = .now
+        in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false, streamFilter: StreamFilter = .latest, now: Date = .now
     ) -> [Article] {
         switch scope {
         case .all, .folder:
-            return stories(in: scope, unreadOnly: unreadOnly, oldestFirst: oldestFirst, now: now).map(\.article)
+            return stories(in: scope, unreadOnly: unreadOnly, oldestFirst: oldestFirst, streamFilter: streamFilter, now: now).map(\.article)
         default: break
         }
-        let matches = articles.values.filter(filter(for: scope, unreadOnly: unreadOnly, now: now))
+        let included = streamFilter == .latest ? nil : feedIDs(matching: streamFilter, now: now)
+        let matchesScope = filter(for: scope, unreadOnly: unreadOnly, now: now)
+        let matches = articles.values.filter { matchesScope($0) && included?.contains($0.subscriptionId) != false }
         switch scope {
         case .readLater:
             return matches.sorted { ($0.savedAt, $0.id) > ($1.savedAt, $1.id) }
@@ -349,14 +390,16 @@ public struct Library: Codable, Sendable {
     }
 
     /// Unread articles stop counting after 30 days so a busy feed can't grow without end. Feeds
-    /// marked as favorites, and articles the user returned to unread, keep counting. Nothing is
+    /// marked as favorites, protected quiet posts, and articles the user returned to unread, keep counting. Nothing is
     /// recorded as read: Reading State only ever holds what the user did.
     func unreadTest(now: Date) -> (Article) -> Bool {
         let cutoff = now.addingTimeInterval(-Self.unreadWindow).milliseconds
         let favorites = Set(favoriteKeys)
+        let protected = protectedUnread ?? []
         return { article in
             article.countsAsUnread
-                && (article.timestamp >= cutoff || article.readAt > 0 || favorites.contains("feed:\(article.subscriptionId)"))
+                && (article.timestamp >= cutoff || article.readAt > 0 || protected.contains(article.id)
+                    || favorites.contains("feed:\(article.subscriptionId)"))
         }
     }
 
@@ -405,12 +448,15 @@ public struct Library: Codable, Sendable {
         }
         let visible = duplicates.filter { !shorts.hides($0) }
         for story in grouped(visible) {
-            if let first = story.sources.first(where: { !$0.isBackfill }), unread(first) { counts.total += 1 }
-            var seen = Set<String>()
+            if Story.isUnread(story.sources.filter { !$0.isBackfill }, using: unread) { counts.total += 1 }
+            var byFolder: [String: [Article]] = [:]
             for source in story.sources {
-                for folder in foldersByFeed[source.subscriptionId] ?? [] where seen.insert(folder).inserted {
-                    if unread(source) { counts.byFolder[folder, default: 0] += 1 }
+                for folder in foldersByFeed[source.subscriptionId] ?? [] {
+                    byFolder[folder, default: []].append(source)
                 }
+            }
+            for (folder, sources) in byFolder where Story.isUnread(sources, using: unread) {
+                counts.byFolder[folder, default: 0] += 1
             }
         }
         return counts

@@ -329,6 +329,12 @@ final class AppModel {
         perform([.highlights(id, article.highlights.filter { $0 != passage })])
     }
 
+    func setBandOverride(_ band: FeedBand?, for id: String) {
+        guard library.bandOverride(for: id) != band else { return }
+        library.setBandOverride(band, for: id)
+        scheduleSave()
+    }
+
     func toggleFavorite(_ scope: Scope) {
         let favorites = library.favorites
         perform([.favorites(favorites.contains(scope) ? favorites.filter { $0 != scope } : favorites + [scope])])
