@@ -36,11 +36,12 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 enum StartPage: String, CaseIterable, Identifiable {
-    case today, feeds, readLater
+    case all, today, feeds, readLater
 
     var id: Self { self }
     var title: String {
         switch self {
+        case .all: "All Articles"
         case .today: "Today"
         case .feeds: "Feeds"
         case .readLater: "Read Later"

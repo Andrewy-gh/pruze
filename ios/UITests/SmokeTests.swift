@@ -228,17 +228,52 @@ final class SmokeTests: XCTestCase {
         XCTAssertNotEqual(all.label, "Mark All Today as Read (28)")
     }
 
-    func testFeedsAndLists() {
-        let app = launch()
-        tab("Feeds", in: app).tap()
-        XCTAssertTrue(app.staticTexts["Recently Read"].waitForExistence(timeout: 10))
-        keepScreenshot("feeds")
-        app.staticTexts["All Articles"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["All Articles"].waitForExistence(timeout: 5))
+    func testDefaultAllIncludesTechAndFoodInChronologicalOrder() {
+        let app = launch(layout: "titles", "-markOnScroll", "NO")
+        let all = app.navigationBars["All Articles"]
+        XCTAssertTrue(all.waitForExistence(timeout: 10))
+        XCTAssertTrue(tab("All", in: app).isSelected)
+
+        // The first article's feed belongs to two folders. It must appear only once.
+        let shared = app.buttons.matching(identifier: "stream-article-a0")
+        let tech = app.buttons["stream-article-a2"]
+        let alreadyRead = app.buttons["stream-article-a3"]
+        let food = app.buttons["stream-article-a4"]
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertTrue(tech.exists)
+        XCTAssertTrue(alreadyRead.exists)
+        XCTAssertTrue(food.exists)
+        XCTAssertLessThan(shared.firstMatch.frame.minY, tech.frame.minY)
+        XCTAssertLessThan(tech.frame.minY, alreadyRead.frame.minY)
+        XCTAssertLessThan(alreadyRead.frame.minY, food.frame.minY)
         keepScreenshot("all")
-        tab("Read Later", in: app).tap()
-        XCTAssertTrue(app.navigationBars["Read Later"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.cells.firstMatch.exists)
+
+        tab("Feeds", in: app).tap()
+        XCTAssertTrue(app.staticTexts["Recently Read"].waitForExistence(timeout: 5))
+        keepScreenshot("feeds")
+        let techFolder = app.descendants(matching: .any)["folder-Tech"].firstMatch
+        for _ in 0..<3 where !techFolder.isHittable { app.swipeUp() }
+        XCTAssertTrue(techFolder.isHittable)
+        techFolder.tap()
+        XCTAssertTrue(app.navigationBars["Tech"].waitForExistence(timeout: 5))
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertTrue(tech.exists)
+        XCTAssertFalse(food.exists)
+
+        tab("All", in: app).tap()
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertTrue(tech.exists)
+        XCTAssertTrue(alreadyRead.exists)
+        XCTAssertTrue(food.exists)
+    }
+
+    func testExplicitStartPageChoicesStillOpenTheirTabs() {
+        for (choice, title) in [("today", "Today"), ("feeds", "Feeds"), ("readLater", "Read Later"), ("all", "All Articles")] {
+            let app = launch("-startPage", choice)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+            app.terminate()
+        }
     }
 
     private func cancelRemoval(_ action: String, on page: String, in app: XCUIApplication) {
@@ -356,12 +391,11 @@ final class SmokeTests: XCTestCase {
     }
 
     func testFullSwipeSavesAndMarksRead() {
-        let app = launch(layout: "titles")
+        let app = launch(layout: "titles", "-markOnScroll", "NO")
         // A list that was already open must still show what is saved later.
         tab("Read Later", in: app).tap()
         XCTAssertTrue(app.navigationBars["Read Later"].waitForExistence(timeout: 10))
-        tab("Feeds", in: app).tap()
-        app.staticTexts["All Articles"].firstMatch.tap()
+        tab("All", in: app).tap()
         XCTAssertTrue(app.navigationBars["All Articles"].waitForExistence(timeout: 5))
         let row = app.cells.containing(NSPredicate(format: "label CONTAINS %@", firstTitle)).firstMatch
         let target = row.exists ? row : app.cells.firstMatch
@@ -377,7 +411,7 @@ final class SmokeTests: XCTestCase {
     }
 
     func testCardsAndSettings() {
-        let app = launch(layout: "cards")
+        let app = launch(layout: "cards", "-startPage", "today")
         XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 10))
         keepScreenshot("cards")
         tab("Feeds", in: app).tap()
@@ -447,7 +481,8 @@ final class SmokeTests: XCTestCase {
 
     func testLargestTextInDarkMode() async {
         let app = launch(
-            "-appearance", "dark", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL")
+            "-startPage", "today", "-appearance", "dark", "-UIPreferredContentSizeCategoryName",
+            "UICTContentSizeCategoryAccessibilityXXXL")
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 10))
         keepScreenshot("today-largest-dark")
         openFirstArticle(in: app)

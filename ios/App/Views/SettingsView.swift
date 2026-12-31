@@ -10,7 +10,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.markOnScroll) private var markOnScroll = true
     @AppStorage(SettingsKey.safariReader) private var safariReader = true
     @AppStorage(SettingsKey.compactRows) private var compact = false
-    @AppStorage(SettingsKey.startPage) private var startPage = StartPage.today
+    @AppStorage(SettingsKey.startPage) private var startPage = StartPage.all
     @State private var isImporting = false
     @State private var export: OPMLDocument?
     @State private var isWorking = false
