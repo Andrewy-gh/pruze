@@ -89,7 +89,7 @@ export function parseHtmlArticleList(doc: Document, root: Element, hasSelector: 
   const addLink = (a: Element) => {
     const href = a.getAttribute("href")?.trim();
     const title = elementLabel(a);
-    if (!href || !title || a.matches("[rel~=next i],[rel~=prev i]")) return false;
+    if (!href || !title || (!hasSelector && a.matches("[rel~=next i],[rel~=prev i]"))) return false;
     const url = URL.parse(href, doc.baseURI);
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return false;
     add(url.href, title);

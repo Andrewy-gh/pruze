@@ -316,3 +316,14 @@ test("CDATA sitemap locations preserve query strings and exclude empty choices",
   const xml = "<urlset><url>" + loc + "</url></urlset>";
   assert.deepEqual(extractSite(xml, auto).entries.map(e => e.link), [rule.url + "a?x=1&y=2"]);
 });
+
+test("selected areas retain next-episode links", () => {
+  const serial = page('<a href="/2" rel="next">Episode 2</a>');
+  assert.deepEqual(extractSite(serial, rule).entries.map(e => e.link), [rule.url + "2"]);
+});
+
+test("malformed mixed XML retains readable sitemap locations", () => {
+  const xml = "<urlset><url><loc>/a?x=1&y=2</loc></url><url><loc><![CDATA[/b]]></loc></url></urlset>";
+  const result = extractSite(xml, { ...rule, selector: "" });
+  assert.equal(result.entries[0].link, rule.url + "a?x=1&y=2");
+});

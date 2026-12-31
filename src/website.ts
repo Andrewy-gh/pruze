@@ -27,9 +27,11 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
   if (accessIssue(doc)) throw new Error("Restricted page.");
 
   // HTML treats CDATA as comments. Read sitemap locations with XML semantics.
-  const locations = !json && text.includes("<![CDATA[") && doc.querySelector("sitemapindex, urlset")
-    ? new JSDOM(text, { contentType: "application/xml" }).window.document
-    : doc;
+  let locations = doc;
+  if (!json && text.includes("<![CDATA[") && doc.querySelector("sitemapindex, urlset")) {
+    const xml = new doc.defaultView!.DOMParser().parseFromString(text.toString(), "application/xml");
+    if (xml.documentElement.localName !== "parsererror") locations = xml;
+  }
   if (json) {
     parseJsonFeed(text.toString(), entries, add, rule.url);
   } else if (!rule.selector) {
