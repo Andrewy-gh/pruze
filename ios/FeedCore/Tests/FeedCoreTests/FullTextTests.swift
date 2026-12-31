@@ -174,6 +174,13 @@ private func offlineSnapshot() -> SyncResponse {
     let accepted = try await preferences.send(true, for: "rejected", using: client)
     #expect(!accepted)
     let response = try await client.sync(epoch: library.epoch, cursor: library.cursor)
+    var fetching = response
+    fetching.refreshing = true
+    fetching.articles = []
+    let firstWarning = preferences.merge(fetching, into: &library)
+    #expect(firstWarning == .server("Preference rejected."))
+    #expect(library.pendingFullText == ["rejected": true])
+    // The completed poll carries the articles even though the PATCH remains rejected.
     let warning = preferences.merge(response, into: &library)
     #expect(warning == .server("Preference rejected."))
     #expect(library.cursor == 2)

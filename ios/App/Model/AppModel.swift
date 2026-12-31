@@ -136,10 +136,11 @@ final class AppModel {
         defer { finishSync() }
         do {
             try await client.refresh(feeds: feeds)
+            var preferences = FullTextPreferenceSync()
             // Hundreds of feeds can take a while, so stop waiting after a minute.
             for _ in 0..<30 {
-                let stillRefreshing = try await exchange(with: client)
-                if !stillRefreshing || syncError != nil { break }
+                let stillRefreshing = try await exchange(with: client, preferences: &preferences)
+                if !stillRefreshing { break }
                 try await Task.sleep(for: .seconds(2))
             }
             startDownloads()
@@ -155,9 +156,13 @@ final class AppModel {
         if syncError == nil, library.pendingChangeCount > 0 { scheduleSend() }
     }
 
-    /// Sends local actions, then receives changes. Returns whether the server is still fetching feeds.
-    @discardableResult
-    private func exchange(with client: FeedClient) async throws -> Bool {
+    /// Sends local actions, then receives changes.
+    private func exchange(with client: FeedClient) async throws {
+        var preferences = FullTextPreferenceSync()
+        _ = try await exchange(with: client, preferences: &preferences)
+    }
+
+    private func exchange(with client: FeedClient, preferences: inout FullTextPreferenceSync) async throws -> Bool {
         var anyRefused = false
         while !library.pending.isEmpty {
             let batch = Array(library.pending.prefix(500))
@@ -168,7 +173,6 @@ final class AppModel {
         }
         // Preferences are PATCHes, not article actions. A feed may no longer exist,
         // so allow sync to remove it even when its PATCH was rejected.
-        var preferences = FullTextPreferenceSync()
         for (id, enabled) in library.pendingFullText {
             guard connection == client.connection else { throw CancellationError() }
             let accepted = try await preferences.send(enabled, for: id, using: client)

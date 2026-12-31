@@ -252,6 +252,8 @@ public struct FullTextPreferenceSync: Sendable {
 
     /// Only successful PATCHes can be confirmed against the current local edit.
     public mutating func send(_ enabled: Bool, for id: String, using client: FeedClient) async throws -> Bool {
+        // One rejected PATCH per feed per refresh, even if fetching takes many polls.
+        guard failures[id] == nil else { return false }
         do {
             try await client.setAlwaysFetchFullText(enabled, for: id)
             return true
