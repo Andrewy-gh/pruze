@@ -62,3 +62,7 @@ Both apps use placeholder identifiers. Choose unique identifiers and your own si
 ## License
 
 Pruze is available under the [MIT License](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for dependency licenses and attribution.
+
+## Server releases
+
+See the [Linux deployment and rollback guide](ops/README.md) for the existing systemd service.

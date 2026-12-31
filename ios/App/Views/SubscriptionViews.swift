@@ -119,6 +119,9 @@ struct EditFeedView: View {
     @State private var folder = ""
     @State private var isSaving = false
     @State private var failure: String?
+    @State private var band: FeedBand?
+    @State private var favorite = false
+    @State private var initialFavorite = false
 
     var body: some View {
         Form {
@@ -128,6 +131,18 @@ struct EditFeedView: View {
                 Section("Also in") {
                     ForEach(feed.folders.dropFirst(), id: \.self) { Text($0) }
                 }
+            }
+            Section {
+                Toggle("Favorite", isOn: $favorite)
+                LabeledContent("Automatic estimate", value: model.library.activity(of: feed).title)
+                Picker("Posting frequency", selection: $band) {
+                    Text("Automatic").tag(nil as FeedBand?)
+                    ForEach(FeedBand.allCases, id: \.self) { value in
+                        Text(value.rawValue).tag(Optional(value))
+                    }
+                }
+            } footer: {
+                Text("Based on up to 90 days of posts. Occasional feeds appear in Quiet feeds. Frequency changes apply on this device.")
             }
             Section("Feed address") { Text(feed.xmlUrl).font(.footnote).textSelection(.enabled) }
             if !feed.error.isEmpty {
@@ -145,6 +160,9 @@ struct EditFeedView: View {
         .onAppear {
             title = feed.title
             folder = feed.folder
+            band = model.library.bandOverride(for: feed.id)
+            favorite = model.library.favorites.contains(.feed(feed.id))
+            initialFavorite = favorite
         }
         .failureAlert($failure)
     }
@@ -154,9 +172,15 @@ struct EditFeedView: View {
         Task {
             defer { isSaving = false }
             do {
-                try await model.editSubscriptions {
-                    try await $0.update(feed.id, title: title, folder: folder == feed.folder ? nil : folder)
+                if title != feed.title || folder != feed.folder {
+                    try await model.editSubscriptions {
+                        try await $0.update(feed.id, title: title, folder: folder == feed.folder ? nil : folder)
+                    }
                 }
+                if favorite != initialFavorite, favorite != model.library.favorites.contains(.feed(feed.id)) {
+                    model.toggleFavorite(.feed(feed.id))
+                }
+                model.setBandOverride(band, for: feed.id)
                 dismiss()
             } catch {
                 failure = error.localizedDescription

@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "src/**"
+      - "ops/**"
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
@@ -41,3 +42,8 @@ jobs:
       - run: npm run test:browser
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
+      - name: Rehearse server release and rollback
+        run: |
+          bash ops/stage.sh "$RUNNER_TEMP/releases"
+          release="$RUNNER_TEMP/releases/$(git rev-parse HEAD)"
+          python3 -B ops/rehearse.py "$release" "$release"
