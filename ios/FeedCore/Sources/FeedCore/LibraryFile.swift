@@ -26,7 +26,9 @@ public actor LibraryFile {
     /// Returns nil when nothing was saved or it can't be read, in which case the app syncs from the start.
     public func load() -> Library? {
         guard let data = try? Data(contentsOf: libraryURL) else { return nil }
-        return try? JSONDecoder().decode(Library.self, from: data)
+        var library = try? JSONDecoder().decode(Library.self, from: data)
+        library?.rebuildStories()
+        return library
     }
 
     public func save(_ library: Library) throws {

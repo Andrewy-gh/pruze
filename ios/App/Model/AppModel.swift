@@ -291,6 +291,11 @@ final class AppModel {
         self.undo = nil
     }
 
+    func separateStory(_ id: String) {
+        library.separateStory(id)
+        scheduleSave()
+    }
+
     func setNote(_ text: String, _ id: String) { perform([.note(id, text)]) }
 
     func setBoard(_ board: String, _ id: String, included: Bool) {

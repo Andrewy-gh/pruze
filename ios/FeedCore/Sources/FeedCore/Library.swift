@@ -84,8 +84,18 @@ public struct Library: Codable, Sendable {
     /// Not saved with the library: the app sets it from the user's settings.
     public var shorts = ShortsFilter()
 
+    var cachedStories: StoryIndex?
+    var separatedLinks: Set<String>?
+
+    public mutating func separateStory(_ id: String) {
+        guard let article = articles[id], let link = LinkIdentity(article.link) else { return }
+        if separatedLinks == nil { separatedLinks = [] }
+        separatedLinks?.insert(link.value)
+        cachedStories = StoryIndex(self)
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending
+        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, separatedLinks
     }
 
     public static let articleLimit = 5000
@@ -98,8 +108,28 @@ public struct Library: Codable, Sendable {
 
     /// Applies an action now and queues it for the server.
     public mutating func perform(_ actions: [SyncAction]) {
-        for action in actions { apply(action) }
-        pending += actions
+        var processed: [String: SyncAction] = [:]
+        for action in actions {
+            guard action.kind == .read || action.kind == .readCleared,
+                let id = action.articleId, let members = storyIndex.members[id]
+            else {
+                apply(action)
+                pending.append(action)
+                continue
+            }
+            let key = members[0]
+            if let last = processed[key], last.kind == action.kind, last.value == action.value { continue }
+            processed[key] = action
+            for member in members {
+                var copy = action
+                if member != id {
+                    copy.articleId = member
+                    copy.id = UUID().uuidString
+                }
+                apply(copy)
+                pending.append(copy)
+            }
+        }
     }
 
     public mutating func confirm(_ sent: [SyncAction]) {
@@ -110,7 +140,10 @@ public struct Library: Codable, Sendable {
     /// Drops unsent actions when `response` comes from a different server than this library. The
     /// same server at a new address has the same epoch, and a rebuilt one keeps its address.
     public mutating func leavePendingBehind(for response: SyncResponse, sameAddress: Bool) {
-        if !sameAddress, !epoch.isEmpty, response.epoch != epoch { pending = [] }
+        if !sameAddress, !epoch.isEmpty, response.epoch != epoch {
+            pending = []
+            separatedLinks = nil
+        }
     }
 
     public mutating func merge(_ response: SyncResponse) {
@@ -131,6 +164,35 @@ public struct Library: Codable, Sendable {
         // The response may predate actions taken while it was in flight.
         for action in pending { apply(action) }
         prune()
+        rebuildStories()
+    }
+
+    mutating func rebuildStories() {
+        let index = StoryIndex(self)
+        cachedStories = index
+        // Project the latest explicit read decision onto newly discovered copies locally.
+        // Do not enqueue synthetic edits on every sync or overwrite notes and saves.
+        for (id, members) in index.members where members.first == id {
+            guard let latest = members.compactMap({ articles[$0] }).max(by: {
+                ($0.readAt, $0.id) < ($1.readAt, $1.id)
+            }) else { continue }
+            for member in members {
+                articles[member]?.isRead = latest.isRead
+                articles[member]?.readAt = latest.readAt
+            }
+        }
+        // An in-flight edit or undo takes priority, including for a newly arrived source.
+        var replayed = Set<String>()
+        for action in pending.reversed() where action.kind == .read || action.kind == .readCleared {
+            guard let id = action.articleId, let members = index.members[id],
+                replayed.insert(members[0]).inserted
+            else { continue }
+            for member in members {
+                var copy = action
+                copy.articleId = member
+                apply(copy)
+            }
+        }
     }
 
     /// Above `limit` ordinary articles, drops the oldest that are not waiting to be read, then the
@@ -239,6 +301,11 @@ public struct Library: Codable, Sendable {
     public func articles(
         in scope: Scope, unreadOnly: Bool = false, oldestFirst: Bool = false, now: Date = .now
     ) -> [Article] {
+        switch scope {
+        case .all, .folder:
+            return stories(in: scope, unreadOnly: unreadOnly, oldestFirst: oldestFirst, now: now).map(\.article)
+        default: break
+        }
         let matches = articles.values.filter(filter(for: scope, unreadOnly: unreadOnly, now: now))
         switch scope {
         case .readLater:
@@ -251,7 +318,7 @@ public struct Library: Codable, Sendable {
         }
     }
 
-    private func filter(for scope: Scope, unreadOnly: Bool, now: Date) -> (Article) -> Bool {
+    func filter(for scope: Scope, unreadOnly: Bool, now: Date) -> (Article) -> Bool {
         let inScope: (Article) -> Bool
         switch scope {
         case .today:
@@ -284,7 +351,7 @@ public struct Library: Codable, Sendable {
     /// Unread articles stop counting after 30 days so a busy feed can't grow without end. Feeds
     /// marked as favorites, and articles the user returned to unread, keep counting. Nothing is
     /// recorded as read: Reading State only ever holds what the user did.
-    private func unreadTest(now: Date) -> (Article) -> Bool {
+    func unreadTest(now: Date) -> (Article) -> Bool {
         let cutoff = now.addingTimeInterval(-Self.unreadWindow).milliseconds
         let favorites = Set(favoriteKeys)
         return { article in
@@ -323,13 +390,28 @@ public struct Library: Codable, Sendable {
         let foldersByFeed = Dictionary(subscriptions.map { ($0.id, $0.folders) }, uniquingKeysWith: { first, _ in first })
         let unread = unreadTest(now: now)
         let todayStart = now.addingTimeInterval(-Self.todayWindow).milliseconds
-        for article in articles.values where unread(article) {
+        let index = storyIndex
+        var duplicates: [Article] = []
+        for article in articles.values {
+            if index.members[article.id] != nil { duplicates.append(article) }
+            guard unread(article) else { continue }
             guard let folders = foldersByFeed[article.subscriptionId], !shorts.hides(article) else { continue }
             counts.byFeed[article.subscriptionId, default: 0] += 1
+            if !article.isBackfill && article.timestamp >= todayStart { counts.today += 1 }
+            guard index.members[article.id] == nil else { continue }
             for folder in folders { counts.byFolder[folder, default: 0] += 1 }
             guard !article.isBackfill else { continue }
             counts.total += 1
-            if article.timestamp >= todayStart { counts.today += 1 }
+        }
+        let visible = duplicates.filter { !shorts.hides($0) }
+        for story in grouped(visible) {
+            if let first = story.sources.first(where: { !$0.isBackfill }), unread(first) { counts.total += 1 }
+            var seen = Set<String>()
+            for source in story.sources {
+                for folder in foldersByFeed[source.subscriptionId] ?? [] where seen.insert(folder).inserted {
+                    if unread(source) { counts.byFolder[folder, default: 0] += 1 }
+                }
+            }
         }
         return counts
     }
