@@ -40,8 +40,8 @@ jobs:
           xcrun simctl list devices available -j > build/devices.json
           if ! device=$(jq -er --arg family "$DEVICE" '
             [.devices | to_entries[]
-             | select(.key | test("SimRuntime-iOS-[0-9]+(-[0-9]+)*$"))
-             | (.key | split("-iOS-")[1] | split("-") | map(tonumber)) as $version
+             | select(.key | test("SimRuntime[.]iOS-[0-9]+(-[0-9]+)*$"))
+             | (.key | split(".iOS-")[1] | split("-") | map(tonumber)) as $version
              | select($version[0] >= 18)
              | .value[] | select(.isAvailable and (.name | startswith($family)))
              | select(.udid != null and .udid != "")
