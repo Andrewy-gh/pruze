@@ -848,6 +848,7 @@ test("migrates legacy website and mailbox meta entries into stored subscription 
 test("issue retrieval requires explicit authenticated POST and leaves the RSS and full-text records alone", async t => {
   const { store, save } = setup();
   save(feed(item("issue", after)));
+  assert.equal(store.sync("", 0).subscriptions[0].kind, "rss");
   const original = store.sync("", 0).articles[0];
   let calls = 0;
   const app = createAppServer({ store, refresher: new Refresher(store), root: process.cwd(), token: "test",

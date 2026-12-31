@@ -61,7 +61,9 @@ private final class IssueServer: URLProtocol {
 
 private func snapshot(_ rows: [Article]) -> SyncResponse {
     let feeds = Set(rows.map(\.subscriptionId)).map {
-        Subscription(id: $0, title: $0, folder: "News", xmlUrl: "https://example.org/\($0)", htmlUrl: "")
+        var feed = Subscription(id: $0, title: $0, folder: "News", xmlUrl: "https://example.org/\($0)", htmlUrl: "")
+        feed.kind = "rss"
+        return feed
     }
     return SyncResponse(epoch: "library", cursor: 1, reset: true, subscriptions: feeds, articles: rows)
 }
@@ -97,7 +99,12 @@ private func snapshot(_ rows: [Article]) -> SyncResponse {
     #expect(disabled.newsletterIssue("issue") == nil && disabled.issueCandidates().isEmpty)
     disabled.toggleNewsletterSave(story)
     #expect(disabled.savedNewsletterStories.isEmpty)
+    response.epoch = "rebuilt"
+    library.leavePendingBehind(for: response, sameAddress: true)
+    library.merge(response)
+    #expect(library.savedNewsletterStories.map(\.id) == [story.id])
     response.epoch = "other"
+    library.leavePendingBehind(for: response, sameAddress: false)
     library.merge(response)
     #expect(!library.downloadsIssues("digest"))
     #expect(library.savedNewsletterStories.isEmpty && library.newsletterIssue("issue") == nil)
@@ -119,4 +126,17 @@ private func snapshot(_ rows: [Article]) -> SyncResponse {
     #expect(candidates.count == 8)
     #expect(library.issueCandidates(excluding: Set(candidates.map(\.id))).count == 1)
     #expect(candidates.allSatisfy { $0.timestamp >= 8 && $0.subscriptionId != "ordinary" })
+}
+
+
+@Test func inboxAndMonitorAreNotRSSIssues() {
+    var library = Library()
+    var response = snapshot([headline])
+    for kind in ["newsletter", "monitor", "website"] {
+        response.subscriptions[0].kind = kind
+        library.merge(response)
+        library.setDownloadsIssues(true, feed: "digest")
+        #expect(!library.downloadsIssues("digest"))
+        #expect(library.issueCandidates().isEmpty)
+    }
 }

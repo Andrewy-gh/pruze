@@ -225,7 +225,7 @@ struct StreamView: View {
                 if !scope.isCollection {
                     Toggle("Unread Only", isOn: $unreadOnly)
                 }
-                if case .feed(let id) = scope {
+                if case .feed(let id) = scope, model.library.subscription(id)?.kind == "rss" {
                     Toggle("Download Newsletter Issues", isOn: Binding {
                         model.library.downloadsIssues(id)
                     } set: { model.setDownloadsIssues($0, feed: id) })

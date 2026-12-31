@@ -41,7 +41,7 @@ extension Library {
     }
 
     public mutating func setDownloadsIssues(_ enabled: Bool, feed: String) {
-        guard subscription(feed) != nil else { return }
+        guard subscription(feed)?.kind == "rss" else { return }
         if newsletters == nil { newsletters = Newsletters() }
         if enabled { newsletters?.feeds.insert(feed) }
         else { newsletters?.feeds.remove(feed) }
@@ -50,7 +50,7 @@ extension Library {
 
     mutating func pruneNewsletters() {
         guard let state = newsletters else { return }
-        newsletters?.feeds.formIntersection(subscriptions.map(\.id))
+        newsletters?.feeds.formIntersection(subscriptions.filter { $0.kind == "rss" }.map(\.id))
         let retained = state.issues.filter { id, issue in
             guard let article = articles[id] else { return false }
             return downloadsIssues(article.subscriptionId) && article.link == issue.link

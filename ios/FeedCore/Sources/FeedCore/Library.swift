@@ -179,6 +179,7 @@ public struct Library: Codable, Sendable {
         if !sameAddress, !epoch.isEmpty, response.epoch != epoch {
             pending = []
             separatedLinks = nil
+            newsletters = nil
             histories = nil
             protectedUnread = nil
         }
@@ -193,7 +194,6 @@ public struct Library: Codable, Sendable {
             articles[id]?.isRead = false
             articles[id]?.readAt = 0
         }
-        if epoch != response.epoch { newsletters = nil }
         if epoch != response.epoch { inheritedReads = nil }
         if response.reset {
             streamRevision = UUID()
