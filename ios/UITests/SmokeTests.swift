@@ -103,6 +103,9 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Load Full Article"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(app.staticTexts["The publisher is offline."].firstMatch.exists)
         XCTAssertFalse(extra.exists)
+        app.swipeRight()
+        XCTAssertTrue(extra.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Show Feed Text"].waitForExistence(timeout: 5))
     }
 
     func testTodayMarkReadOffersShownAndAllUnreadCounts() {

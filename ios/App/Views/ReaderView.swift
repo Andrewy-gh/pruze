@@ -9,7 +9,7 @@ struct ReaderView: View {
 
     @Environment(AppModel.self) private var model
     @State private var current: String?
-    @State private var displayed: (document: DocumentID, html: String)?
+    @State private var pages: [DocumentID: ReadingMode] = [:]
     @State private var sheet: ArticleSheet?
     @State private var link: WebLink?
     @AppStorage(SettingsKey.readerScale) private var scale = 1.0
@@ -22,8 +22,12 @@ struct ReaderView: View {
         VStack(spacing: 0) {
             // Keep one control bar above the pager, outside its scrolling and hit-testing bounds.
             if let article, let url = article.url, model.supportsFullText, !model.library.downloadsIssues(article.subscriptionId) {
-                FullTextBar(article: article, url: url, displayed: $displayed) { link = WebLink(url: $0) }
-                    .id(DocumentID(article))
+                let key = DocumentID(article)
+                FullTextBar(article: article, url: url, mode: Binding(
+                    get: { pages[key] ?? ReadingMode() },
+                    set: { pages[key] = $0 }
+                )) { link = WebLink(url: $0) }
+                .id(key)
             }
             pager
         }
@@ -33,6 +37,11 @@ struct ReaderView: View {
         .onAppear { if current == nil { current = route.start } }
         .onChange(of: current, initial: true) { _, id in
             if let id { model.setRead(true, id) }
+            // Keep adjacent documents loaded when swiping back, without retaining the whole feed.
+            if let index = route.ids.firstIndex(of: id ?? route.start) {
+                let nearby = route.ids[max(0, index - 1)...min(route.ids.count - 1, index + 1)]
+                pages = pages.filter { nearby.contains($0.key.articleID) }
+            }
         }
         .sheet(item: $sheet) { $0 }
         .sheet(item: $link) { SafariView(url: $0.url, usesReader: safariReader).ignoresSafeArea() }
@@ -43,7 +52,7 @@ struct ReaderView: View {
             LazyHStack(spacing: 0) {
                 ForEach(route.ids, id: \.self) { id in
                     let selected = (current ?? route.start) == id
-                    ReaderPage(articleId: id, displayed: selected ? displayed : nil) { link = WebLink(url: $0) }
+                    ReaderPage(articleId: id, mode: model.article(id).flatMap { pages[DocumentID($0)] }) { link = WebLink(url: $0) }
                         .containerRelativeFrame([.horizontal, .vertical])
                         .accessibilityHidden(!selected)
                         .id(id)
@@ -120,9 +129,14 @@ private struct DocumentID: Hashable {
     }
 }
 
+private struct ReadingMode {
+    var fullText: FullText?
+    var showFeed = false
+}
+
 private struct ReaderPage: View {
     var articleId: String
-    var displayed: (document: DocumentID, html: String)?
+    var mode: ReadingMode?
     var open: (URL) -> Void
 
     @Environment(AppModel.self) private var model
@@ -135,7 +149,7 @@ private struct ReaderPage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(document)
             } else {
-                ReaderBody(article: article, fullHTML: displayed?.document == document ? displayed?.html : nil, open: open)
+                ReaderBody(article: article, fullHTML: mode?.showFeed == true ? nil : mode?.fullText?.html, open: open)
                     .id(document)
             }
         } else {
@@ -207,12 +221,10 @@ private struct ReaderBody: View {
 private struct FullTextBar: View {
     var article: Article
     var url: URL
-    @Binding var displayed: (document: DocumentID, html: String)?
+    @Binding var mode: ReadingMode
     var open: (URL) -> Void
 
     @Environment(AppModel.self) private var model
-    @State private var fullText: FullText?
-    @State private var showFeed = false
     @State private var loadingFullText = false
     @State private var fullTextError: String?
     @State private var manualRequest: FullTextRequest?
@@ -230,9 +242,9 @@ private struct FullTextBar: View {
             HStack {
                 if loadingFullText {
                     ProgressView("Loading Full Article…")
-                } else if fullText != nil {
-                    Button(showFeed ? "Show Full Article" : "Show Feed Text") {
-                        showFeed.toggle()
+                } else if mode.fullText != nil {
+                    Button(mode.showFeed ? "Show Full Article" : "Show Feed Text") {
+                        mode.showFeed.toggle()
                         fullTextError = nil
                     }
                 } else {
@@ -245,11 +257,11 @@ private struct FullTextBar: View {
                             feed.alwaysFetchFullText
                         } set: { enabled in
                             manualRequest = nil
-                            if enabled { showFeed = false }
+                            if enabled { mode.showFeed = false }
                             model.setAlwaysFetchFullText(enabled, for: feed.id)
                         })
                     }
-                    if fullText != nil {
+                    if mode.fullText != nil {
                         Button("Refresh Full Article", systemImage: "arrow.clockwise") {
                             manualRequest = .load(UUID(), refresh: true)
                         }
@@ -268,9 +280,6 @@ private struct FullTextBar: View {
         .font(.subheadline)
         .padding(.horizontal, 20)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: showFeed ? nil : fullText, initial: true) { _, text in
-            displayed = text.map { (document: DocumentID(article), html: $0.html) }
-        }
         .task(id: request) {
             await loadFullText(article, request: request)
         }
@@ -285,7 +294,7 @@ private struct FullTextBar: View {
         case .open(let always, let version):
             let saved = await model.savedFullText(of: article)
             guard !Task.isCancelled else { return }
-            fullText = saved
+            if let saved { mode.fullText = saved }
             if let version {
                 guard saved?.version != version else { return }
                 cacheOnly = true
@@ -303,8 +312,8 @@ private struct FullTextBar: View {
         do {
             let text = try await model.fullText(of: article, cacheOnly: cacheOnly, refresh: refresh)
             try Task.checkCancellation()
-            fullText = text
-            showFeed = false
+            mode.fullText = text
+            if case .load = request { mode.showFeed = false }
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled { fullTextError = error.localizedDescription }
