@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
@@ -100,4 +101,34 @@ test("normalizes table spans using HTML cell properties", async () => {
     <tr><td>Second</td><td>Third</td></tr></table></article>`);
   assert.match(html, /<th rowspan="2">Label/);
   assert.match(html, /<td colspan="2">First/);
+});
+
+test("site previews decode gzip sitemap files and HTTP encoding within the byte cap", async () => {
+  const xml = "<urlset><url><loc>https://example.org/story</loc></url></urlset>";
+  const cases: Record<string, string>[] = [
+    { "content-type": "application/gzip" },
+    { "content-type": "application/xml", "content-encoding": "gzip" }
+  ];
+  for (const headers of cases) {
+    const file = await download(url, signal, async () => response(200, headers, gzipSync(xml)), resolve, true);
+    assert.equal(file.bytes.toString(), xml);
+  }
+  await assert.rejects(download(url, signal, async () =>
+    response(200, { "content-type": "application/gzip" }, gzipSync(Buffer.alloc(2097153))), resolve, true),
+    { code: "too_large" });
+});
+
+test("generic gzip sitemaps require a matching final path and valid compressed data", async () => {
+  const headers = { "content-type": "application/octet-stream" };
+  const xml = "<urlset/>";
+  const file = url + ".xml.gz?version=2";
+  const send = async () => response(200, headers, gzipSync(xml));
+  const site = await download(file, signal, send, resolve, true);
+  assert.equal(site.bytes.toString(), xml);
+  await assert.rejects(download(file, signal, send, resolve), { code: "non_html" });
+  await assert.rejects(download(url, signal, send, resolve, true), { code: "non_html" });
+  await assert.rejects(download(file, signal, async () => response(200, headers, Buffer.from(xml)), resolve, true),
+    { code: "fetch_failed" });
+  await assert.rejects(download(file, signal, async () => response(200, headers, gzipSync(Buffer.alloc(2097153))), resolve, true),
+    { code: "too_large" });
 });

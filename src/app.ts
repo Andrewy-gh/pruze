@@ -1,3 +1,4 @@
+import { refreshAlerts } from "./sources.js";
 import { fetchArticles, patchReadingState, type ReadingStateChange } from "./api-client.js";
 import type { ArticleWithState, Folder, Subscription } from "./types.js";
 
@@ -279,6 +280,9 @@ function renderDetail(): void {
   const saved = article.isSaved;
   const image = safeWebUrl(article.image);
   const link = safeWebUrl(article.link);
+  const inlineLinks = article.link ? [] : Array.from(new DOMParser().parseFromString(article.contentHtml,"text/html").querySelectorAll("a[href]"))
+    .filter(a => /^https?:\/\//i.test(a.getAttribute("href")!))
+    .map(a => '<p><a target="_blank" rel="noreferrer noopener" href="' + escapeAttr(a.getAttribute("href")!) + '">' + escapeHtml(a.textContent || "") + '</a></p>');
   elements.articlePanel.innerHTML = `
     ${image ? `<img class="hero-image" src="${escapeAttr(image)}" alt="" />` : ""}
     <div class="article-detail">
@@ -289,8 +293,9 @@ function renderDetail(): void {
       </div>
       <h2>${escapeHtml(article.title)}</h2>
       ${paragraphs(article).map((text) => `<p>${escapeHtml(text)}</p>`).join("")}
+      ${inlineLinks.join("")}
       <div class="detail-actions">
-        ${link ? `<a class="primary-link" href="${escapeAttr(link)}" target="_blank" rel="noreferrer">Open original</a>` : ""}
+        ${link ? `<a class="primary-link" href="${escapeAttr(link)}" target="_blank" rel="noreferrer">Open original</a>` : escapeHtml(article.author) + " · " + escapeHtml(article.date)}
         <button class="secondary-button" type="button" data-save="${escapeAttr(article.id)}">
           ${saved ? "Unsave" : "Save"}
         </button>
@@ -348,6 +353,7 @@ async function refreshCurrent({ clearCache = false }: { clearCache?: boolean } =
   const feeds = feedsToLoad();
   try {
     const result = await fetchArticles(feeds);
+    void refreshAlerts();
     const loaded = result.articles;
     state.errors = result.errors.map((error) => `${error.title}: ${error.error}`);
 
@@ -392,22 +398,48 @@ function setFolder(folder: string): void {
   state.activeFeed = null;
   state.activeArticle = null;
   render();
-  refreshCurrent();
+  void refreshCurrent();
 }
 
 function setFeed(xmlUrl: string): void {
   state.activeFeed = xmlUrl;
   state.activeArticle = null;
   render();
-  refreshCurrent();
+  void refreshCurrent();
 }
+
+// Keep the same reader and actions when there is no room for the third column.
+const narrow = window.matchMedia("(max-width: 1100px)");
+const reader = document.createElement("dialog");
+reader.className = "mobile-reader";
+reader.setAttribute("aria-label", "Article");
+const back = document.createElement("button");
+back.className = "secondary-button";
+back.textContent = "Back to list";
+back.onclick = () => reader.close();
+reader.append(back);
+const grid = elements.articlePanel.parentElement!;
+grid.after(reader);
+reader.onclose = () => {
+  grid.append(elements.articlePanel);
+  elements.articleList.querySelector<HTMLButtonElement>(".article-card.active")?.focus({ preventScroll: true });
+};
+narrow.addEventListener("change", () => {
+  if (!narrow.matches && reader.open) reader.close();
+});
 
 function selectArticle(id?: string): void {
   if (!id) return;
   state.activeArticle = id;
+  renderDetail();
+  elements.articlePanel.scrollTop = 0;
+  if (narrow.matches && !reader.open) {
+    reader.append(elements.articlePanel);
+    reader.showModal();
+  }
   const article = state.entries.find((entry) => entry.id === id);
   if (article && !article.isRead) {
-    updateArticleState(id, { isRead: true, action: "opened" });
+    void updateArticleState(id, { isRead: true, action: "opened" });
     return;
   }
   render();
@@ -471,7 +503,7 @@ document.addEventListener("click", (event) => {
     if (!id) return;
     const articleToSave = state.entries.find((entry) => entry.id === id);
     if (articleToSave) {
-      updateArticleState(id, { isSaved: !articleToSave.isSaved, action: "saved_toggled" });
+      void updateArticleState(id, { isSaved: !articleToSave.isSaved, action: "saved_toggled" });
     }
   }
   if (read) {
@@ -479,7 +511,7 @@ document.addEventListener("click", (event) => {
     if (!id) return;
     const articleToRead = state.entries.find((entry) => entry.id === id);
     if (articleToRead) {
-      updateArticleState(id, { isRead: !articleToRead.isRead, action: "read_toggled" });
+      void updateArticleState(id, { isRead: !articleToRead.isRead, action: "read_toggled" });
     }
   }
 });
@@ -489,20 +521,21 @@ elements.searchInput.addEventListener("input", () => {
   render();
 });
 
-elements.refreshButton.addEventListener("click", () => refreshCurrent({ clearCache: true }));
+elements.refreshButton.addEventListener("click", () => { void refreshCurrent({ clearCache: true }); });
 
 elements.loadMoreButton.addEventListener("click", () => {
   state.scopeLimits.set(scopeKey(), sourceLimit() + 18);
-  refreshCurrent();
+  void refreshCurrent();
 });
 
 elements.markReadButton.addEventListener("click", () => {
   visibleArticles().forEach((article) => {
-    if (!article.isRead) updateArticleState(article.id, { isRead: true, action: "marked_visible_read" });
+    if (!article.isRead) void updateArticleState(article.id, { isRead: true, action: "marked_visible_read" });
   });
 });
 
 document.addEventListener("keydown", (event) => {
+  if (document.querySelector("dialog[open]:not(.mobile-reader)")) return;
   if (event.target instanceof Element && event.target.matches("input, textarea")) return;
 
   const articles = visibleArticles();
@@ -521,7 +554,7 @@ document.addEventListener("keydown", (event) => {
   }
   if ((key === "m" || key === "r" || key === "u") && activeArticle) {
     const isRead = key === "m" ? !activeArticle.isRead : key === "r";
-    updateArticleState(activeArticle.id, { isRead, action: "shortcut" });
+    void updateArticleState(activeArticle.id, { isRead, action: "shortcut" });
   }
 });
 
@@ -532,7 +565,9 @@ init().catch((error) => {
 const importFile = getElement<HTMLInputElement>("#importFile");
 const importButton = getElement<HTMLButtonElement>("#importButton");
 importButton.addEventListener("click", () => importFile.click());
-importFile.addEventListener("change", async () => {
+importFile.addEventListener("change", () => { void importLibrary(); });
+
+async function importLibrary() {
   const file = importFile.files?.[0];
   if (!file) return;
   importButton.disabled = true;
@@ -550,4 +585,4 @@ importFile.addEventListener("change", async () => {
     importFile.value = "";
     importButton.disabled = false;
   }
-});
+}

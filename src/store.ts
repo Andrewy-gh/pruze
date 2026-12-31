@@ -8,6 +8,7 @@ import type {
   SourceIdKind,
   StoredSubscription,
   Subscription,
+  SubscriptionKind,
   SyncAction,
   SyncArticle,
   SyncResponse
@@ -31,7 +32,9 @@ const schema = `
     last_modified TEXT NOT NULL DEFAULT '',
     fetched_at INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
-    updated_at INTEGER NOT NULL DEFAULT 0
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'rss',
+    source_config TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS subscription_folders (
     subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
@@ -161,6 +164,7 @@ function toSubscription(row: Row): StoredSubscription {
     ...membership(row),
     xmlUrl: String(row.xml_url),
     htmlUrl: String(row.html_url),
+    kind: (row.kind as SubscriptionKind) || "rss",
     alwaysFetchFullText: row.always_fetch_full_text === 1,
     subscribedAt: Number(row.subscribed_at),
     etag: String(row.etag),
@@ -267,11 +271,65 @@ export class Store {
           ALTER TABLE subscriptions DROP COLUMN folder;
         `);
       }
+      if (!columns.includes("kind")) {
+        this.db.exec("ALTER TABLE subscriptions ADD COLUMN kind TEXT NOT NULL DEFAULT 'rss'");
+      }
+      if (!columns.includes("source_config")) {
+        this.db.exec("ALTER TABLE subscriptions ADD COLUMN source_config TEXT NOT NULL DEFAULT ''");
+      }
+      // Migrate legacy website:* and mailbox:* entries from meta into subscriptions.kind + source_config.
+      const legacyMeta = this.db
+        .prepare("SELECT key, value FROM meta WHERE key LIKE 'website:%' OR key LIKE 'mailbox:%'")
+        .all() as Row[];
+      for (const row of legacyMeta) {
+        const key = String(row.key);
+        const value = String(row.value);
+        if (key.startsWith("website:")) {
+          const id = key.slice("website:".length);
+          let kind: SubscriptionKind = "website";
+          try {
+            const parsed = JSON.parse(value) as { monitor?: boolean };
+            if (parsed.monitor) kind = "monitor";
+          } catch {
+            /* Keep website kind if config is malformed. */
+          }
+          this.db
+            .prepare("UPDATE subscriptions SET kind = ?, source_config = ? WHERE id = ? AND source_config = ''")
+            .run(kind, value, id);
+          this.db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        } else if (key.startsWith("mailbox:")) {
+          const id = key.slice("mailbox:".length);
+          this.db
+            .prepare("UPDATE subscriptions SET kind = 'newsletter', source_config = ? WHERE id = ? AND source_config = ''")
+            .run(value, id);
+          this.db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        }
+      }
     });
   }
 
   close(): void {
     this.db.close();
+  }
+
+  site(id: string): (import("./website-parsers.js").Rule & { resolvedUrl?: string; fingerprint: string; version: number; failures?: number }) | null {
+    const row = this.db
+      .prepare("SELECT kind, source_config FROM subscriptions WHERE id = ?")
+      .get(id) as Row | undefined;
+    if (!row || (row.kind !== "website" && row.kind !== "monitor") || !row.source_config) return null;
+    return JSON.parse(String(row.source_config)) as import("./website-parsers.js").Rule & {
+      resolvedUrl?: string;
+      fingerprint: string;
+      version: number;
+      failures?: number;
+    };
+  }
+
+  setSite(id: string, value: NonNullable<ReturnType<Store["site"]>>) {
+    const kind: SubscriptionKind = value.monitor ? "monitor" : "website";
+    this.db
+      .prepare("UPDATE subscriptions SET kind = ?, source_config = ?, html_url = ? WHERE id = ?")
+      .run(kind, JSON.stringify(value), value.url, id);
   }
 
   private meta(key: string): string {
@@ -327,6 +385,15 @@ export class Store {
     ).map(toSubscription);
   }
 
+  // Prefer active rules, then allow a re-follow to restore a deleted site's history.
+  websiteSources(includeDeleted: boolean) {
+    return this.db.prepare(
+      `SELECT id, xml_url AS xmlUrl, deleted, error FROM subscriptions
+       WHERE kind IN ('website', 'monitor') AND (deleted = 0 OR ?)
+       ORDER BY deleted, rowid`
+    ).all(Number(includeDeleted)) as { id: string; xmlUrl: string; deleted: number; error: string }[];
+  }
+
   subscription(id: string): StoredSubscription | null {
     const row = this.db
       .prepare(`SELECT s.*, ${folderColumns} FROM subscriptions s WHERE id = ? AND deleted = 0`)
@@ -362,13 +429,14 @@ export class Store {
         added += 1;
         this.db
           .prepare(
-            `INSERT INTO subscriptions (id, title, xml_url, html_url, subscribed_at)
-             VALUES (?, ?, ?, ?, ?)
+            `INSERT INTO subscriptions (id, title, xml_url, html_url, subscribed_at, kind)
+             VALUES (?, ?, ?, ?, ?, COALESCE(?, 'rss'))
              ON CONFLICT (id) DO UPDATE SET title = excluded.title,
                html_url = excluded.html_url, subscribed_at = excluded.subscribed_at,
+               kind = COALESCE(?, subscriptions.kind),
                deleted = 0, etag = '', last_modified = '', fetched_at = 0, updated_at = 0, error = ''`
           )
-          .run(item.id, item.title, item.xmlUrl, item.htmlUrl, subscribedAt);
+          .run(item.id, item.title, item.xmlUrl, item.htmlUrl, subscribedAt, item.kind ?? null, item.kind ?? null);
         this.replaceFolders(item.id, names);
         // Devices dropped these articles when the feed was unfollowed, so send them again.
         if (existing) {
@@ -408,7 +476,20 @@ export class Store {
     });
   }
 
+  mailbox(id: string, digest?: string) {
+    if (digest !== undefined) {
+      this.db
+        .prepare("UPDATE subscriptions SET kind = 'newsletter', source_config = ? WHERE id = ?")
+        .run(digest, id);
+    }
+    const row = this.db
+      .prepare("SELECT kind, source_config FROM subscriptions WHERE id = ?")
+      .get(id) as Row | undefined;
+    return row && row.kind === "newsletter" ? String(row.source_config || "") : "";
+  }
+
   unsubscribe(id: string): void {
+    if (this.mailbox(id)) this.mailbox(id, "revoked");
     this.db.prepare("UPDATE subscriptions SET deleted = 1 WHERE id = ?").run(id);
   }
 

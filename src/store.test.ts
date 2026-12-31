@@ -365,7 +365,7 @@ test("feeds followed during a refresh are fetched by it", async () => {
   const follow = (id: string): number =>
     store.subscribe([{ id, title: id, folder: "Tech", xmlUrl: `${base}/${id}`, htmlUrl: "" }]);
   const store = new Store(":memory:");
-  const refresher = new Refresher(store, { allowPrivateNetworks: true });
+  const refresher = new Refresher(store, { fetch: (url, init) => fetch(url, init) });
   try {
     follow("slow");
     const refresh = refresher.refreshAll();
@@ -400,15 +400,10 @@ test("feed links resolve against the page a redirect ends on, with common paths 
   }).listen(0, "127.0.0.1");
   await new Promise((done) => site.once("listening", done));
   const base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  const localFetch = (url: URL, init: { headers: Record<string, string>; signal: AbortSignal }) => fetch(url, init);
   try {
-    assert.deepEqual(
-      (await discoverFeeds(base, { allowPrivateNetworks: true })).map((found) => found.xmlUrl),
-      [`${base}/blog/feed.xml`]
-    );
-    assert.deepEqual(
-      (await discoverFeeds(`${base}/broken`, { allowPrivateNetworks: true })).map((found) => found.xmlUrl),
-      [`${base}/rss.xml`]
-    );
+    assert.deepEqual((await discoverFeeds(base, localFetch)).map((found) => found.xmlUrl), [`${base}/blog/feed.xml`]);
+    assert.deepEqual((await discoverFeeds(`${base}/broken`, localFetch)).map((found) => found.xmlUrl), [`${base}/rss.xml`]);
   } finally {
     site.close();
   }
@@ -426,13 +421,14 @@ test("the API requires the token, keeps files private and follows a feed end to 
       res.end('<head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head>');
     }
   }).listen(0, "127.0.0.1");
+  const localFetch = (url: URL, init: { headers: Record<string, string>; signal: AbortSignal }) => fetch(url, init);
   const store = new Store(":memory:");
   const app = createAppServer({
     store,
-    refresher: new Refresher(store, { allowPrivateNetworks: true }),
+    refresher: new Refresher(store, { fetch: localFetch }),
+    discover: (url) => discoverFeeds(url, localFetch),
     root: process.cwd(),
-    token: "secret",
-    allowPrivateNetworks: true
+    token: "secret"
   }).listen(0, "127.0.0.1");
   await Promise.all([site, app].map((s) => new Promise((done) => (s.listening ? done(0) : s.once("listening", done)))));
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
@@ -503,7 +499,7 @@ test("the API requires the token, keeps files private and follows a feed end to 
     const exported = await (await fetch(`${base}/api/opml`, { headers })).text();
     await call("DELETE", `/api/subscriptions/${subscription.id}`);
     assert.equal((await call("GET", "/api/sync")).subscriptions.length, 0);
-    assert.deepEqual(await call("POST", "/api/opml", { opml: exported }), { added: 1, found: 1 });
+    assert.deepEqual(await call("POST", "/api/opml", { opml: exported }), { added: 1, found: 1, skippedSynthetic: 0 });
   } finally {
     app.close();
     site.close();
@@ -530,6 +526,40 @@ test("synthetic OPML restores all memberships on reimport and survives export", 
   const exported = renderOpml(stored);
   assert.equal(exported.match(/xmlUrl=/g)?.length, 3);
   assert.deepEqual(parseSubscriptions(exported), feeds);
+});
+
+test("OPML export omits synthetic website/newsletter subscriptions and import skips synthetic hosts without dropping valid siblings", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.subscribe([
+    { id: "sub_rss", title: "Real Feed", folder: "Tech", folders: ["Tech", "Must Read"], xmlUrl: "https://real.example.org/rss.xml", htmlUrl: "https://real.example.org" },
+    { id: "sub_site", title: "Followed Site", folder: "News", xmlUrl: "https://generated.invalid/abc123", htmlUrl: "https://site.example.org" },
+    { id: "sub_mail", title: "Newsletter", folder: "Newsletters", xmlUrl: "https://inbox.invalid/xyz789", htmlUrl: "" }
+  ], subscribedAt);
+
+  const exported = renderOpml(store.subscriptions());
+  assert.match(exported, /real\.example\.org\/rss\.xml/);
+  assert.doesNotMatch(exported, /generated\.invalid/);
+  assert.doesNotMatch(exported, /inbox\.invalid/);
+  assert.match(exported, /Omitted 2 non-RSS subscription/);
+
+  const mixedOpml = `<?xml version="1.0" encoding="UTF-8"?><opml version="1.0"><body>
+    <outline text="Tech">
+      <outline type="rss" text="Real Feed" xmlUrl="https://real.example.org/rss.xml" htmlUrl="https://real.example.org"/>
+      <outline type="rss" text="Broken Site" xmlUrl="https://generated.invalid/abc123" htmlUrl="https://site.example.org"/>
+      <outline type="rss" text="Broken Mail" xmlUrl="https://inbox.invalid/xyz789" htmlUrl=""/>
+    </outline>
+    <outline text="Must Read">
+      <outline type="rss" text="Real Feed" xmlUrl="https://real.example.org/rss.xml" htmlUrl="https://real.example.org"/>
+    </outline>
+  </body></opml>`;
+  const fresh = new Store(":memory:");
+  t.after(() => fresh.close());
+  const parsed = parseSubscriptions(mixedOpml);
+  assert.equal(parsed.length, 1);
+  assert.deepEqual(parsed[0].folders, ["Tech", "Must Read"]);
+  assert.equal(fresh.subscribe(parsed, subscribedAt), 1);
+  assert.equal(fresh.subscriptions().length, 1);
 });
 
 test("migration preserves legacy state and a restart keeps edited memberships", (t) => {
@@ -616,7 +646,7 @@ test("global unread totals count shared feeds once and respect backfill and age"
 
 test("the API shares article actions across folders and accepts legacy and multi-folder edits", async (t) => {
   const store = new Store(":memory:");
-  const refresher = new Refresher(store, { allowPrivateNetworks: true });
+  const refresher = new Refresher(store, { fetch: (url, init) => fetch(url, init) });
   t.mock.method(refresher, "refresh", async () => {});
   const app = createAppServer({ store, refresher, root: process.cwd() }).listen(0, "127.0.0.1");
   t.after(() => {
@@ -744,4 +774,73 @@ test("full text and preferences survive restart while excerpts and highlights st
   assert.equal(reopened.fullText(id), null);
   assert.equal(reopened.recordExtraction(id, articles[0].link, { html: "stale" }), false);
   reopened.close();
+});
+
+test("migrates legacy website and mailbox meta entries into stored subscription kind and source_config", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "pruze-kind-migration-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "legacy.db");
+
+  const initial = new Store(path);
+  const originalEpoch = initial.epoch;
+  initial.subscribe(
+    [
+      { id: "sub_site", title: "Site", folder: "Web", xmlUrl: "https://generated.invalid/s1", htmlUrl: "https://site.example.org" },
+      { id: "sub_mon", title: "Monitor", folder: "Web", xmlUrl: "https://generated.invalid/m1", htmlUrl: "https://mon.example.org" },
+      { id: "sub_mail", title: "Mail", folder: "Newsletters", xmlUrl: "https://inbox.invalid/n1", htmlUrl: "" }
+    ],
+    subscribedAt
+  );
+  initial.saveArticles(initial.subscription("sub_site")!, [
+    {
+      id: "art_site_1",
+      subscriptionId: "sub_site",
+      feedUrl: "https://generated.invalid/s1",
+      feedTitle: "Site",
+      folder: "Web",
+      sourceIdKind: "feed_guid",
+      sourceIdValue: "g1",
+      title: "Saved story",
+      link: "https://site.example.org/1",
+      author: "",
+      summary: "Summary",
+      contentHtml: "<p>Body</p>",
+      image: "",
+      date: after,
+      timestamp: Date.parse(after),
+      fetchedAt: after,
+      isBackfill: false
+    }
+  ]);
+  initial.apply([{ id: "act_read", at: 100, kind: "read", articleId: "art_site_1", value: true }]);
+  initial.close();
+
+  // Simulate pre-migration DB state: reset kind/source_config and populate legacy meta keys.
+  const raw = new DatabaseSync(path);
+  raw.exec("UPDATE subscriptions SET kind = 'rss', source_config = ''");
+  raw.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)").run(
+    "website:sub_site",
+    JSON.stringify({ url: "https://site.example.org", selector: "#main", monitor: false, fingerprint: "", version: 1, failures: 0 })
+  );
+  raw.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)").run(
+    "website:sub_mon",
+    JSON.stringify({ url: "https://mon.example.org", selector: "#price", monitor: true, fingerprint: "abc", version: 2, failures: 0 })
+  );
+  raw.prepare("INSERT OR REPLACE INTO meta VALUES (?, ?)").run("mailbox:sub_mail", "revoked");
+  raw.close();
+
+  const migrated = new Store(path);
+  t.after(() => migrated.close());
+  assert.equal(migrated.epoch, originalEpoch);
+  assert.equal(migrated.subscription("sub_site")?.kind, "website");
+  assert.equal(migrated.subscription("sub_mon")?.kind, "monitor");
+  assert.equal(migrated.subscription("sub_mail")?.kind, "newsletter");
+  assert.equal(migrated.site("sub_site")?.selector, "#main");
+  assert.equal(migrated.site("sub_mon")?.monitor, true);
+  assert.equal(migrated.mailbox("sub_mail"), "revoked");
+  assert.equal(migrated.article("art_site_1")?.isRead, true);
+  // Sync payload preserves existing mobile wire fields without breaking clients.
+  const sync = migrated.sync(originalEpoch, 0);
+  assert.equal(sync.subscriptions.length, 3);
+  assert.ok("xmlUrl" in sync.subscriptions[0]);
 });

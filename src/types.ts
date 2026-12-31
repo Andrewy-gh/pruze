@@ -1,4 +1,5 @@
 export type SourceIdKind = "feed_guid" | "canonical_url" | "fingerprint";
+export type SubscriptionKind = "rss" | "website" | "monitor" | "newsletter";
 
 export interface Subscription {
   id: string;
@@ -7,10 +8,12 @@ export interface Subscription {
   folders?: string[];
   xmlUrl: string;
   htmlUrl: string;
+  kind?: SubscriptionKind;
 }
 
 /** A subscription as the server keeps it, with fetch bookkeeping. */
 export interface StoredSubscription extends Subscription {
+  kind: SubscriptionKind;
   alwaysFetchFullText: boolean;
   folders: string[];
   /** Articles published before this moment are Backfill. */
