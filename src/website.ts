@@ -26,10 +26,17 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
   if (doc.getElementsByTagName("*").length > 20000) throw new Error("Page too large.");
   if (accessIssue(doc)) throw new Error("Restricted page.");
 
+  // HTML treats CDATA as comments. Read sitemap locations with XML semantics.
+  const locations = !json && text.includes("<![CDATA[") && doc.querySelector("sitemapindex, urlset")
+    ? new JSDOM(text, { contentType: "application/xml" }).window.document
+    : doc;
   if (json) {
     parseJsonFeed(text.toString(), entries, add, rule.url);
   } else if (!rule.selector) {
-    parseStructuredMetadata(doc, entries, add);
+    parseStructuredMetadata(doc, add);
+    if (!entries.size) {
+      for (const loc of locations.querySelectorAll("url > loc")) add(loc.textContent.trim(), "");
+    }
   }
 
   doc.querySelectorAll("script,style,noscript,template,iframe,svg,[hidden]").forEach((n) => n.remove());
@@ -39,17 +46,19 @@ export function extractSite(text: string | Buffer, rule: Rule, type = "text/html
   if (rule.monitor) {
     entries.clear();
     const snapshot = extractMonitorSnapshot(root, Boolean(rule.selector));
-    if (snapshot.body) {
+    if (snapshot.fingerprint) {
       fingerprint = snapshot.fingerprint;
-      add(rule.url, snapshot.body, undefined, snapshot.body);
+      add(rule.url, snapshot.body || "Selected text was cleared", undefined, snapshot.body);
     }
   } else if (root && !json) {
     parseHtmlArticleList(doc, root, Boolean(rule.selector), add);
   }
 
   const sitemaps: string[] = [];
-  for (const loc of doc.querySelectorAll("sitemapindex > sitemap > loc")) {
-    const url = URL.parse(loc.textContent.trim(), rule.url);
+  for (const loc of locations.querySelectorAll("sitemapindex > sitemap > loc")) {
+    const href = loc.textContent.trim();
+    if (!href) continue;
+    const url = URL.parse(href, rule.url);
     if (url && /^https?:$/.test(url.protocol) && !url.username && !url.password) sitemaps.push(url.href);
     if (sitemaps.length === 100) break;
   }

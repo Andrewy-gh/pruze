@@ -285,3 +285,34 @@ test("a failed source can recover when its last destination redirects again", t 
   assert.equal(store.site(id)?.url, rule.url);
   assert.equal(store.site(id)?.resolvedUrl, moved.resolvedUrl);
 });
+
+test("a cleared monitor reports one change, a missing area remains a failure", t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const watch = { ...rule, monitor: true };
+  const id = followSite(store, watch, extractSite(page("Open"), watch), "News");
+  const refresh = (html: string) => saveSite(store, store.subscription(id)!, watch, extractSite(html, watch));
+  refresh(page("  "));
+  refresh(page(""));
+  assert.equal(store.articles(id).length, 1);
+  assert.equal(store.articles(id)[0].title, "Selected text was cleared");
+  assert.throws(() => refresh("<main>Other</main>"), /No matching/);
+  refresh(page("Open"));
+  assert.equal(store.articles(id).length, 2);
+});
+
+test("thumbnail-first cards use the labelled story and skip pagination", () => {
+  const html = '<main><article><a href="/image"><img></a><a href="/story">Story</a></article>' +
+    '<ul><li><a rel="next" href="/2">Next</a></li></ul>' +
+    '<ul class="pagination"><li><a href="/3">3</a></li></ul></main>';
+  assert.deepEqual(extractSite(html, { ...rule, selector: "" }).entries.map(e => e.link), [rule.url + "story"]);
+});
+
+test("CDATA sitemap locations preserve query strings and exclude empty choices", () => {
+  const auto = { ...rule, selector: "" };
+  const loc = "<loc><![CDATA[https://example.test/a?x=1&y=2]]></loc>";
+  const index = "<sitemapindex><sitemap>" + loc + "</sitemap><sitemap><loc/></sitemap></sitemapindex>";
+  assert.deepEqual(extractSite(index, auto).sitemaps, [rule.url + "a?x=1&y=2"]);
+  const xml = "<urlset><url>" + loc + "</url></urlset>";
+  assert.deepEqual(extractSite(xml, auto).entries.map(e => e.link), [rule.url + "a?x=1&y=2"]);
+});
