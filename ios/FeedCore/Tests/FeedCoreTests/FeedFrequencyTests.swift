@@ -114,3 +114,26 @@ private func fixture(_ feeds: [Subscription], _ posts: [Article]) -> Library {
     #expect(library.activity(of: feed, now: clock) == .insufficient)
     #expect(library.canMarkOnScroll(recent[0], in: .all, now: clock))
 }
+
+@Test func keptPostsBeforePartialCoverageDoNotInflateWeeklyRate() {
+    let feed = source("a")
+    let weekly = (0..<5).map { post("a", $0, days: Double($0 * 7)) }
+    let saved = (5..<15).map { index in
+        var article = post("a", index, days: Double(40 + index))
+        article.isSaved = true
+        return article
+    }
+    let library = fixture([feed], weekly + saved)
+    #expect(library.activity(of: feed, now: clock) == .measured(.occasional))
+}
+
+@Test func limitedSnapshotKeepsMissingProtectedPostsOnlyWhileFollowed() {
+    let feed = source("a")
+    let article = post("a", 1, days: 60)
+    var library = fixture([feed], [article])
+    library.setBandOverride(.occasional, for: feed.id, now: clock)
+    library.merge(SyncResponse(epoch: "one", cursor: 2, reset: true, subscriptions: [feed], articles: []), now: clock)
+    #expect(library.unreadCounts(now: clock).total == 1)
+    library.merge(SyncResponse(epoch: "one", cursor: 3, reset: true, subscriptions: [], articles: []), now: clock)
+    #expect(library.articles[article.id] == nil)
+}

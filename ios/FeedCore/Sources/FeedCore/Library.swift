@@ -121,7 +121,14 @@ public struct Library: Codable, Sendable {
     }
 
     public mutating func merge(_ response: SyncResponse, now: Date = .now) {
-        if response.reset { articles = [:] }
+        if response.reset {
+            // Initial snapshots are capped. Returned rows below still replace local state.
+            let followed = Set(response.subscriptions.map(\.id))
+            let protected = protectedUnread ?? []
+            articles = articles.filter { id, article in
+                protected.contains(id) && article.countsAsUnread && followed.contains(article.subscriptionId)
+            }
+        }
         epoch = response.epoch
         cursor = response.cursor
         lastRefreshAt = response.lastRefreshAt

@@ -51,7 +51,7 @@ struct FeedHistory: Codable, Sendable {
     func activity(at now: Milliseconds) -> FeedActivity {
         guard let earliest, earliest <= now else { return .insufficient }
         let span = min(90 * Self.day, now - earliest)
-        let count = dates.values.count { $0 > now - 90 * Self.day && $0 <= now }
+        let count = dates.values.count { $0 >= earliest && $0 > now - 90 * Self.day && $0 <= now }
         if count == 0 { return span == 90 * Self.day ? .dormant : .insufficient }
         // A short snapshot or launch burst doesn't establish a posting schedule.
         if span < 90 * Self.day {
