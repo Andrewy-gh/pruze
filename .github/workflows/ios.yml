@@ -16,21 +16,31 @@ jobs:
   test:
     # macOS minutes count ten times against a private repository's allowance.
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ios
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Test FeedCore
+        id: core
+        timeout-minutes: 10
+        run: swift test --package-path FeedCore
       - name: Build and run UI tests
+        id: ui
+        # Keep simulator diagnostics when unit tests fail, without masking either failure.
+        if: success() || (failure() && steps.core.outcome == 'failure')
+        timeout-minutes: 30
         run: |
           set -o pipefail
           xcodebuild -version
-          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')
           xcodebuild test -project Pruze.xcodeproj -scheme Pruze \
             -destination "id=$device" -resultBundlePath build/Results.xcresult \
             -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E '(error|warning):|Test Case|\*\*'
       - name: Report errors
-        if: failure()
-        run: grep -E 'error:' build.log | sort -u | head -9 | sed 's/^/::error::/'
+        if: failure() && steps.ui.outcome == 'failure'
+        run: test ! -f build.log || grep -E 'error:' build.log | sort -u | head -9 | sed 's/^/::error::/'
