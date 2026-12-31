@@ -89,6 +89,28 @@ public struct Library: Codable, Sendable {
     var cachedStories: StoryIndex?
     var separatedLinks: Set<String>?
 
+    // Preserve each source's own state underneath the shared display value so
+    // that a later undo cannot be outvoted by a copy of the original read.
+    private struct SourceRead: Codable, Sendable {
+        let isRead: Bool
+        let at: Milliseconds
+    }
+    private var sourceReads: [String: SourceRead]?
+    private struct InheritedRead: Codable, Sendable {
+        let sourceID: String
+        let at: Milliseconds
+        let link: String
+    }
+    private var inheritedReads: [String: InheritedRead]?
+
+    private mutating func restoreSourceReads() {
+        for (id, state) in sourceReads ?? [:] {
+            articles[id]?.isRead = state.isRead
+            articles[id]?.readAt = state.at
+        }
+        sourceReads = nil
+    }
+
     public mutating func separateStory(_ id: String) {
         guard let article = articles[id], let link = LinkIdentity(article.link) else { return }
         if separatedLinks == nil { separatedLinks = [] }
@@ -101,7 +123,7 @@ public struct Library: Codable, Sendable {
     var protectedUnread: Set<String>?
 
     private enum CodingKeys: String, CodingKey {
-        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, histories, protectedUnread, separatedLinks
+        case epoch, cursor, lastRefreshAt, subscriptions, boards, favoriteKeys, articles, pending, histories, protectedUnread, separatedLinks, sourceReads, inheritedReads
     }
 
     public static let articleLimit = 5000
@@ -155,7 +177,14 @@ public struct Library: Codable, Sendable {
     }
 
     public mutating func merge(_ response: SyncResponse, now: Date = .now) {
+        restoreSourceReads()
         let previous = response.reset && response.epoch == epoch ? articles : [:]
+        // Inheritance only applies to a copy with no direct read decision.
+        for (id, _) in inheritedReads ?? [:] {
+            articles[id]?.isRead = false
+            articles[id]?.readAt = 0
+        }
+        if epoch != response.epoch { inheritedReads = nil }
         if response.reset {
             streamRevision = UUID()
             // Initial snapshots are capped. Returned rows below still replace local state.
@@ -172,6 +201,18 @@ public struct Library: Codable, Sendable {
         boards = response.boards
         favoriteKeys = response.favorites
         for article in response.articles { articles[article.id] = article }
+        // A replacement may be returned unchanged through several capped snapshots.
+        // Stop inheriting once the original returns or a direct decision arrives.
+        for (id, read) in inheritedReads ?? [:] {
+            guard let article = articles[id], article.link == read.link,
+                articles[read.sourceID] == nil, article.readAt == 0
+            else {
+                inheritedReads?[id] = nil
+                continue
+            }
+            articles[id]?.isRead = true
+            articles[id]?.readAt = read.at
+        }
         if !previous.isEmpty { inheritOmittedReads(from: previous) }
         // Renaming a feed changes the subscription, not each of its articles.
         let titles = Dictionary(subscriptions.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
@@ -194,18 +235,21 @@ public struct Library: Codable, Sendable {
         let index = StoryIndex(combined)
         for (id, members) in index.members where members.first == id {
             let current = members.compactMap { articles[$0] }
-            guard !current.isEmpty, current.allSatisfy({ previous[$0.id] == nil && $0.readAt == 0 }),
+            guard !current.isEmpty, current.allSatisfy({ $0.readAt == 0 }),
                 let prior = members.compactMap({ previous[$0] }).max(by: { $0.readAt < $1.readAt }),
-                prior.isRead
+                prior.isRead, articles[prior.id] == nil
             else { continue }
             for article in current {
                 articles[article.id]?.isRead = true
                 articles[article.id]?.readAt = prior.readAt
+                if inheritedReads == nil { inheritedReads = [:] }
+                inheritedReads?[article.id] = InheritedRead(sourceID: prior.id, at: prior.readAt, link: article.link)
             }
         }
     }
 
     mutating func rebuildStories() {
+        restoreSourceReads()
         let index = StoryIndex(self)
         cachedStories = index
         // Project the latest explicit read decision onto newly discovered copies locally.
@@ -215,6 +259,10 @@ public struct Library: Codable, Sendable {
                 ($0.readAt, $0.id) < ($1.readAt, $1.id)
             }) else { continue }
             for member in members {
+                guard let original = articles[member],
+                    original.isRead != latest.isRead || original.readAt != latest.readAt else { continue }
+                if sourceReads == nil { sourceReads = [:] }
+                sourceReads?[member] = SourceRead(isRead: original.isRead, at: original.readAt)
                 articles[member]?.isRead = latest.isRead
                 articles[member]?.readAt = latest.readAt
             }
@@ -253,6 +301,10 @@ public struct Library: Codable, Sendable {
     }
 
     private mutating func apply(_ action: SyncAction) {
+        if let id = action.articleId, action.kind == .read || action.kind == .readCleared {
+            sourceReads?[id] = nil
+            inheritedReads?[id] = nil
+        }
         switch action.kind {
         case .read:
             guard let id = action.articleId, let value = action.value else { return }
@@ -465,7 +517,8 @@ public struct Library: Codable, Sendable {
     /// Articles worth keeping readable offline: everything saved, then the newest unread.
     public func offlineCandidates(unreadLimit: Int = 50) -> [Article] {
         let kept = articles.values.filter(\.isKept).sorted(by: Self.newestFirst)
-        let unread = articles(in: .all, unreadOnly: true).filter { !$0.isKept }
+        let eligible = filter(for: .all, unreadOnly: true, now: .now)
+        let unread = articles.values.filter { !$0.isKept && eligible($0) }.sorted(by: Self.newestFirst)
         return kept + unread.prefix(unreadLimit)
     }
 

@@ -194,3 +194,44 @@ private let variants = [
     library.merge(response([explicit]), now: now)
     #expect(library.articles["c"]?.isRead == false)
 }
+
+@Test func remoteUndoClearsProjectedReadsAfterReopening() throws {
+    var library = Library()
+    var items = variants
+    items[0].isRead = true
+    items[0].readAt = 100
+    library.merge(response(items), now: now)
+    library = try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(library))
+    var delta = response([variants[0]])
+    delta.reset = false
+    library.merge(delta, now: now)
+    #expect(library.articles.values.allSatisfy { !$0.isRead && $0.readAt == 0 })
+}
+
+@Test func replacementReadSurvivesRepeatedCappedReset() throws {
+    var library = Library()
+    var read = variants[0]
+    read.isRead = true
+    read.readAt = 100
+    library.merge(response([read]), now: now)
+    library.merge(response([variants[1]]), now: now)
+    library = try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(library))
+    library.merge(response([variants[1]]), now: now)
+    #expect(library.articles["b"]?.isRead == true)
+    var undo = response([variants[0]])
+    undo.reset = false
+    library.merge(undo, now: now)
+    #expect(library.articles.values.allSatisfy { !$0.isRead && $0.readAt == 0 })
+}
+
+@Test func offlinePrefetchRetainsIndividualCopies() {
+    var library = Library()
+    let fresh = variants.map { item -> Article in
+        var copy = item
+        copy.timestamp = Date.now.milliseconds
+        return copy
+    }
+    library.merge(response(fresh))
+    #expect(Set(library.offlineCandidates().map(\.id)) == ["a", "b", "c"])
+    #expect(library.offlineCandidates(unreadLimit: 2).count == 2)
+}
