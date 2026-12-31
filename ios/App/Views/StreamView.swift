@@ -16,6 +16,7 @@ struct StreamView: View {
     /// article read from an unread-only list stays put instead of shifting the rows under a finger.
     /// Collections ignore it and always list what they hold now.
     @State private var ids: [String]?
+    @State private var streamFilter: StreamFilter = .latest
     @State private var newCount = 0
     @State private var listTop = 0.0
     @State private var confirmsClear = false
@@ -58,6 +59,9 @@ struct StreamView: View {
             listTop = $0
         }
         .overlay { if articles.isEmpty { emptyState } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if offersFilters { filterBar }
+        }
         .refreshable {
             await model.refresh()
             reload()
@@ -74,11 +78,53 @@ struct StreamView: View {
         .syncStatus()
         .undoBanner()
         .onAppear { if self.ids == nil { reload() } }
+        .onChange(of: streamFilter) { reload() }
+        .onChange(of: selectedFeeds) { reload() }
         .onChange(of: folderFeedIDs) { reload() }
         .onChange(of: unreadOnly) { reload() }
         .onChange(of: oldestFirst) { reload() }
         .onChange(of: model.library.shorts) { reload() }
         .onChange(of: model.library.cursor) { if articles.isEmpty { reload() } else { countNew() } }
+    }
+
+    private var offersFilters: Bool {
+        if case .folder = scope { return true }
+        return scope == .all
+    }
+
+    private var selectedFeeds: Set<String>? {
+        streamFilter == .latest ? nil : model.library.feedIDs(matching: streamFilter)
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach([StreamFilter.latest, .quiet, .favorites], id: \.self) { filter in
+                    Button(filter.title) { streamFilter = filter }
+                        .tint(streamFilter == filter ? Color.deepGreen : Color.secondary)
+                        .accessibilityAddTraits(streamFilter == filter ? .isSelected : [])
+                }
+                Menu {
+                    ForEach(FeedBand.allCases, id: \.self) { band in
+                        Button(band.rawValue) { streamFilter = .band(band) }
+                    }
+                } label: {
+                    if case .band(let band) = streamFilter {
+                        Label(band.rawValue, systemImage: "slider.horizontal.3")
+                    } else {
+                        Label("Posting frequency", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+                    }
+                }
+                .tint(Color.deepGreen)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .font(.subheadline)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+        .background(.bar)
     }
 
     private var folderFeedIDs: Set<String>? {
@@ -96,7 +142,8 @@ struct StreamView: View {
     }
 
     private func currentIds() -> [String] {
-        model.library.articles(in: scope, unreadOnly: unreadOnly && !scope.isCollection, oldestFirst: oldestFirst).map(\.id)
+        model.library.articles(in: scope, unreadOnly: unreadOnly && !scope.isCollection, oldestFirst: oldestFirst,
+            streamFilter: streamFilter).map(\.id)
     }
 
     private func reload() {
@@ -111,7 +158,7 @@ struct StreamView: View {
 
     /// Only the Main Feed marks articles read this way, and never Backfill.
     private func scrolledPast(_ article: Article) {
-        guard markOnScroll, scope.isMainFeed, !article.isBackfill else { return }
+        guard markOnScroll, streamFilter != .quiet, model.library.canMarkOnScroll(article, in: scope) else { return }
         model.setRead(true, article.id)
     }
 
@@ -189,6 +236,21 @@ struct StreamView: View {
         }
     }
 
+    private var filteredEmptyState: some View {
+        ContentUnavailableView {
+            Label(unreadOnly ? "No Unread Articles" : "No Articles", systemImage: "tray")
+        } description: {
+            switch streamFilter {
+            case .favorites: Text("Add a feed to Favorites from its menu in Feeds.")
+            case .quiet: Text("Quiet feeds publish about once a week or less. You can set a feed to Occasional in Edit Feed.")
+            default: Text("Change the posting frequency in Edit Feed or try another filter.")
+            }
+        } actions: {
+            if unreadOnly { Button("Show Read Articles") { unreadOnly = false } }
+            Button("Show Latest") { streamFilter = .latest }
+        }
+    }
+
     @ViewBuilder
     private var emptyState: some View {
         if !model.isLoaded {
@@ -222,6 +284,8 @@ struct StreamView: View {
                 } actions: {
                     Button("Show Shorts") { model.setShowsShorts(true, of: id) }.buttonStyle(.borderedProminent).tint(.deepGreen)
                 }
+            case .all where streamFilter != .latest, .folder where streamFilter != .latest:
+                filteredEmptyState
             case .today, .all, .folder, .feed:
                 if unreadOnly {
                     ContentUnavailableView {
