@@ -339,6 +339,12 @@ final class AppModel {
     func toggleSaved(_ id: String) {
         guard let article = article(id) else { return }
         perform([.saved(id, !article.isSaved)])
+        #if DEBUG
+            if isDemo, !article.isSaved, ProcessInfo.processInfo.arguments.contains("-demoIncrementalSync") {
+                let update = DemoData.incrementalUpdate(for: article, in: library)
+                library.merge(update)
+            }
+        #endif
     }
 
     /// Marks unread articles read and offers to undo it.
