@@ -1,18 +1,23 @@
 {
   "name": "pruze",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc",
     "start": "npm run build && node dist/server.js",
-    "lint": "tsc --noEmit",
-    "test": "npm run build && node --test dist/**/*.test.js"
+    "lint": "tsc --noEmit && eslint src",
+    "test": "npm run build && node --test dist/**/*.test.js",
+    "test:browser": "npm run build && python3 -u tests/browser/regression.py"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^25.8.0",
-    "typescript": "^6.0.3"
+    "eslint": "^10.17.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

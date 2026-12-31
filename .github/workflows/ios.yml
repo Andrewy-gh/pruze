@@ -1,0 +1,36 @@
+name: iOS
+
+on:
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # macOS minutes count ten times against a private repository's allowance.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and run UI tests
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcodebuild test -project Pruze.xcodeproj -scheme Pruze \
+            -destination "id=$device" -resultBundlePath build/Results.xcresult \
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E '(error|warning):|Test Case|\*\*'
+      - name: Report errors
+        if: failure()
+        run: grep -E 'error:' build.log | sort -u | head -9 | sed 's/^/::error::/'
