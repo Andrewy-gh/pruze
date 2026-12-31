@@ -121,7 +121,16 @@ extension Library {
     }
 
     public func canMarkOnScroll(_ article: Article, in scope: Scope, now: Date = .now) -> Bool {
-        guard scope.isMainFeed, !article.isBackfill, protectedUnread?.contains(article.id) != true else { return false }
+        guard scope.isMainFeed else { return false }
+        let members = storyIndex.members[article.id] ?? [article.id]
+        return members.allSatisfy { id in
+            guard let source = articles[id] else { return false }
+            return allowsScrollRead(source, now: now)
+        }
+    }
+
+    private func allowsScrollRead(_ article: Article, now: Date) -> Bool {
+        guard !article.isBackfill, protectedUnread?.contains(article.id) != true else { return false }
         if let band = bandOverride(for: article.subscriptionId) { return band != .occasional }
         guard let feed = subscription(article.subscriptionId) else { return false }
         return activity(of: feed, now: now) != .measured(.occasional)

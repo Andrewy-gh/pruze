@@ -37,6 +37,7 @@ struct StreamView: View {
     var body: some View {
         let ids = scope.isCollection ? currentIds() : ids ?? currentIds()
         let articles = ids.compactMap(model.article)
+        let attribution = model.library.attribution(in: scope, streamFilter: streamFilter)
         let shownIds = articles.map(\.id)
         List {
             if newCount > 0, !articles.isEmpty {
@@ -44,12 +45,22 @@ struct StreamView: View {
                     .frame(maxWidth: .infinity)
             }
             ForEach(articles) { article in
-                ArticleLink(article: article, ids: shownIds, layout: layout, showsSource: !isSingleFeed)
-                    .onGeometryChange(for: Bool.self) { [listTop] in
-                        $0.frame(in: .global).maxY < listTop
-                    } action: { wasAbove, isAbove in
-                        if !wasAbove, isAbove { scrolledPast(article) }
+                let link = ArticleLink(article: article, ids: shownIds, layout: layout, showsSource: !isSingleFeed)
+                Group {
+                    if let story = attribution(article) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            link.buttonStyle(.plain)
+                            StoryAttribution(story: story)
+                        }
+                    } else {
+                        link
                     }
+                }
+                .onGeometryChange(for: Bool.self) { [listTop] in
+                    $0.frame(in: .global).maxY < listTop
+                } action: { wasAbove, isAbove in
+                    if !wasAbove, isAbove { scrolledPast(article) }
+                }
             }
         }
         .listStyle(.plain)
@@ -84,6 +95,7 @@ struct StreamView: View {
         .onChange(of: unreadOnly) { reload() }
         .onChange(of: oldestFirst) { reload() }
         .onChange(of: model.library.shorts) { reload() }
+        .onChange(of: model.library.streamRevision) { reload() }
         .onChange(of: model.library.cursor) { if articles.isEmpty { reload() } else { countNew() } }
     }
 

@@ -27,6 +27,7 @@ public actor LibraryFile {
     public func load() -> Library? {
         guard let data = try? Data(contentsOf: libraryURL) else { return nil }
         var library = try? JSONDecoder().decode(Library.self, from: data)
+        library?.rebuildStories()
         library?.updateHistory(now: .now)
         return library
     }
