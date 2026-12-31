@@ -246,19 +246,20 @@ public struct FeedClient: Sendable {
 
 /// Keep individual PATCH failures separate from a failed library exchange.
 public struct FullTextPreferenceSync: Sendable {
-    private var failures: [String: FeedError] = [:]
+    private var failures: [String: (enabled: Bool, error: FeedError)] = [:]
 
     public init() {}
 
     /// Only successful PATCHes can be confirmed against the current local edit.
     public mutating func send(_ enabled: Bool, for id: String, using client: FeedClient) async throws -> Bool {
-        // One rejected PATCH per feed per refresh, even if fetching takes many polls.
-        guard failures[id] == nil else { return false }
+        // Skip an unchanged rejected edit while polling, but send a new choice.
+        guard failures[id]?.enabled != enabled else { return false }
+        failures[id] = nil
         do {
             try await client.setAlwaysFetchFullText(enabled, for: id)
             return true
         } catch let error as FeedError where !error.affectsEveryRequest {
-            failures[id] = error
+            failures[id] = (enabled, error)
             return false
         }
     }
@@ -266,6 +267,6 @@ public struct FullTextPreferenceSync: Sendable {
     /// A removed subscription loses its queued edit during merge.
     public func merge(_ response: SyncResponse, into library: inout Library) -> FeedError? {
         library.merge(response)
-        return failures.first { library.pendingFullText[$0.key] != nil }?.value
+        return failures.first { library.pendingFullText[$0.key] == $0.value.enabled }?.value.error
     }
 }

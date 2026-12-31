@@ -98,9 +98,12 @@ private final class FullTextServer: URLProtocol {
             status = 422
             response = #"{"error":"Could not extract this article.","code":"restricted"}"#
         case ("PATCH", "/api/subscriptions/rejected"):
-            #expect(body() == ["alwaysFetchFullText": true])
-            status = 422
-            response = #"{"error":"Preference rejected."}"#
+            if body() == ["alwaysFetchFullText": false] {
+                response = "{}"
+            } else {
+                status = 422
+                response = #"{"error":"Preference rejected."}"#
+            }
         case ("PATCH", "/api/subscriptions/unauthorized"):
             status = 401
         case ("GET", "/api/sync"):
@@ -197,6 +200,14 @@ private func offlineSnapshot() -> SyncResponse {
     let downloaded = try await client.newsletterIssue(of: issue)
     library.storeIssue(downloaded, for: issue)
     #expect(library.newsletterIssue(issue.id) != nil)
+
+    var changed = preferences
+    var edited = library
+    edited.setAlwaysFetchFullText(false, for: "rejected")
+    let staleWarning = changed.merge(response, into: &edited)
+    #expect(staleWarning == nil)
+    let sent = try await changed.send(false, for: "rejected", using: client)
+    #expect(sent)
 
     var removed = response
     removed.subscriptions.removeAll { $0.id == "rejected" }
