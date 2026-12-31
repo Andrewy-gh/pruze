@@ -16,6 +16,7 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
     public let folder: String
     public let folders: [String]
     public var xmlUrl: String
+    public var kind: String?
     public var htmlUrl: String
     public var alwaysFetchFullText: Bool
     /// Why the last fetch failed, or empty when it worked.
@@ -42,6 +43,7 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try values.decodeIfPresent(String.self, forKey: .kind)
         try self.init(
             id: values.decode(String.self, forKey: .id), title: values.decode(String.self, forKey: .title),
             folder: values.decode(String.self, forKey: .folder), xmlUrl: values.decode(String.self, forKey: .xmlUrl),
@@ -49,6 +51,7 @@ public struct Subscription: Codable, Hashable, Identifiable, Sendable {
             updatedAt: values.decodeIfPresent(Milliseconds.self, forKey: .updatedAt),
             folders: values.decodeIfPresent([String].self, forKey: .folders) ?? [],
             alwaysFetchFullText: values.decodeIfPresent(Bool.self, forKey: .alwaysFetchFullText) ?? false)
+        self.kind = kind
     }
 
     public var host: String {
@@ -85,6 +88,7 @@ public struct Article: Codable, Hashable, Identifiable, Sendable {
     public var feedTitle: String
     public var title: String
     public var link: String
+    public var discussionUrl: String?
     public var summary: String
     public var author: String
     public var image: String

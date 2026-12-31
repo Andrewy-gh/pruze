@@ -38,7 +38,8 @@ public struct ReaderDocument: Sendable {
         self.accentDark = accentDark
     }
 
-    public func html(nonce: String = UUID().uuidString) -> String {
+    public func html(nonce: String = UUID().uuidString, allowRemoteMedia: Bool = true) -> String {
+        let mediaPolicy = allowRemoteMedia ? "img-src https: http: data:; media-src https: http:;" : "img-src data:;"
         let byline = [article.author == article.feedTitle ? "" : article.author, formattedDate].filter { !$0.isEmpty }
         let body = contentHTML.isEmpty ? "<p>\(Self.escape(article.summary))</p>" : contentHTML
         let showsHero = !article.image.isEmpty && !contentHTML.localizedCaseInsensitiveContains("<img")
@@ -51,7 +52,7 @@ public struct ReaderDocument: Sendable {
         return """
             <!doctype html><html lang="und"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; media-src https: http:; style-src 'nonce-\(nonce)'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; \(mediaPolicy) style-src 'nonce-\(nonce)'">
             <style nonce="\(nonce)">\(css)</style></head><body>
             <header><p class="feed">\(Self.escape(article.feedTitle))</p>
             <h1 dir="auto">\(Self.escape(article.title))</h1>

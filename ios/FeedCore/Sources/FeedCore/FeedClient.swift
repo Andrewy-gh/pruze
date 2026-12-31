@@ -85,6 +85,15 @@ public struct FeedClient: Sendable {
         try await perform("POST", "api/refresh", body: feeds.map { ["feeds": $0] } ?? [:])
     }
 
+    public func newsletterIssue(of article: Article) async throws -> NewsletterIssue {
+        let data = try await perform("POST", "api/articles/\(article.id)/newsletter-issue", body: [String: String]())
+        let issue = try decode(NewsletterIssue.self, from: data)
+        guard issue.link == article.link, issue.sections.contains(where: { !$0.stories.isEmpty }),
+            issue.sections.allSatisfy({ $0.stories.allSatisfy { $0.url != nil } })
+        else { throw FeedError.server("Issue unavailable.") }
+        return issue
+    }
+
     public func content(of articleId: String) async throws -> String {
         struct Content: Decodable { var html: String }
         let content: Content = try await get("api/articles/\(articleId)/content")

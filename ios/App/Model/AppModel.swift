@@ -87,6 +87,7 @@ final class AppModel {
         }
         UserDefaults.standard.set(connection.url.absoluteString, forKey: SettingsKey.serverAddress)
         library.leavePendingBehind(for: response, sameAddress: self.connection?.url == connection.url)
+        cancelIssueLoads()
         self.connection = connection
         isLoaded = true
         library.merge(response)
@@ -100,6 +101,7 @@ final class AppModel {
         saveTask?.cancel()
         sendTask?.cancel()
         downloadTask?.cancel()
+        cancelIssueLoads()
         TokenStore.save("")
         UserDefaults.standard.removeObject(forKey: SettingsKey.serverAddress)
         connection = nil
@@ -210,8 +212,72 @@ final class AppModel {
         await file.removeContent(except: Set(library.articles.keys))
         let candidates = library.offlineCandidates()
         let epoch = library.epoch
-        await file.download(candidates) { try await client.content(of: $0) }
+        async let ordinary: Void = file.download(candidates) { try await client.content(of: $0) }
+        issueFailures = issueFailures.filter { $0.value > Date.now.addingTimeInterval(-3600) }
+        for article in library.issueCandidates(excluding: Set(issueFailures.keys)) {
+            guard !Task.isCancelled, client.connection == connection else { return }
+            await loadIssue(article)
+        }
+        await ordinary
+        guard !Task.isCancelled, client.connection == connection, epoch == library.epoch else { return }
         await file.downloadFullText(candidates, epoch: epoch) { try await client.cachedFullText(of: $0) }
+    }
+
+    private(set) var loadingIssues: Set<String> = []
+    private(set) var issueFailures: [String: Date] = [:]
+    private var issueGeneration = UUID()
+
+    private func cancelIssueLoads() {
+        issueGeneration = UUID()
+        loadingIssues = []
+        issueFailures = [:]
+    }
+
+    func setDownloadsIssues(_ enabled: Bool, feed: String) {
+        library.setDownloadsIssues(enabled, feed: feed)
+        scheduleSave()
+        startDownloads()
+    }
+
+    func loadIssue(_ article: Article, retry: Bool = false) async {
+        let id = article.id
+        guard let client, library.downloadsIssues(article.subscriptionId),
+            retry || library.newsletterIssue(id) == nil,
+            loadingIssues.insert(id).inserted else { return }
+        let generation = issueGeneration
+        let epoch = library.epoch
+        defer {
+            if generation == issueGeneration { loadingIssues.remove(id) }
+        }
+        do {
+            let issue = try await client.newsletterIssue(of: article)
+            guard generation == issueGeneration, epoch == library.epoch else { return }
+            // Keep a previously complete issue if the publisher now yields a partial page.
+            if !issue.partial || library.newsletterIssue(id)?.partial != false {
+                library.storeIssue(issue, for: article)
+                issueFailures[id] = nil
+            } else {
+                issueFailures[id] = .now
+            }
+            await saveNow()
+        } catch is CancellationError {
+        } catch {
+            if generation == issueGeneration { issueFailures[id] = .now }
+        }
+    }
+
+    func toggleNewsletterSave(_ story: NewsletterStory) {
+        library.toggleNewsletterSave(story)
+        scheduleSave()
+    }
+
+    func openedNewsletterStory(_ story: NewsletterStory) {
+        library.openedNewsletterStory(story)
+        scheduleSave()
+    }
+
+    func cachedFeedText(_ id: String) async -> String? {
+        await file.content(of: id)?.html
     }
 
     func setAlwaysFetchFullText(_ enabled: Bool, for id: String) {
@@ -347,6 +413,11 @@ final class AppModel {
         self.undo = nil
     }
 
+    func separateStory(_ id: String) {
+        library.separateStory(id)
+        scheduleSave()
+    }
+
     func setNote(_ text: String, _ id: String) { perform([.note(id, text)]) }
 
     func setBoard(_ board: String, _ id: String, included: Bool) {
@@ -378,6 +449,12 @@ final class AppModel {
     func removeHighlight(_ passage: String, _ id: String) {
         guard let article = article(id) else { return }
         perform([.highlights(id, article.highlights.filter { $0 != passage })])
+    }
+
+    func setBandOverride(_ band: FeedBand?, for id: String) {
+        guard library.bandOverride(for: id) != band else { return }
+        library.setBandOverride(band, for: id)
+        scheduleSave()
     }
 
     func toggleFavorite(_ scope: Scope) {
