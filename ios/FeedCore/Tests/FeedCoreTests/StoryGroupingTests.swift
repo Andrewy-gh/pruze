@@ -235,3 +235,46 @@ private let variants = [
     #expect(Set(library.offlineCandidates().map(\.id)) == ["a", "b", "c"])
     #expect(library.offlineCandidates(unreadLimit: 2).count == 2)
 }
+
+@Test func pendingReplayDoesNotBecomeAnIndependentRead() {
+    var library = Library()
+    library.merge(response([variants[0]]), now: now)
+    library.perform([.read("a", true, at: now)])
+    library.merge(response(variants), now: now)
+    library.confirm(library.pending)
+    var undo = response([variants[0]])
+    undo.reset = false
+    library.merge(undo, now: now)
+    #expect(library.unreadCounts(now: now).total == 1)
+}
+
+@Test func fullSnapshotUndoDoesNotInheritItsOwnRead() {
+    var library = Library()
+    var read = variants[0]
+    read.isRead = true
+    read.readAt = 100
+    library.merge(response([read]), now: now)
+    library.merge(response([variants[1]]), now: now)
+    library.merge(response([variants[0]]), now: now)
+    #expect(library.articles["a"]?.isRead == false)
+}
+
+@Test func separatingRestoresSourceStateImmediately() {
+    var library = Library()
+    var items = variants
+    items[0].isRead = true
+    items[0].readAt = 100
+    library.merge(response(items), now: now)
+    library.separateStory("a")
+    #expect(library.unreadCounts(now: now).total == 2)
+}
+
+@Test func unknownDateCannotExpireDatedStory() {
+    var items = variants
+    items[0].timestamp = 0
+    var library = Library()
+    library.merge(response(items), now: now)
+    #expect(library.articles(in: .all, unreadOnly: true, now: now).first?.id == "b")
+    #expect(library.unreadCounts(now: now).total == 1)
+    #expect(library.unreadCounts(now: now).byFolder["Tech"] == 1)
+}

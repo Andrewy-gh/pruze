@@ -116,7 +116,13 @@ public struct Library: Codable, Sendable {
         if separatedLinks == nil { separatedLinks = [] }
         separatedLinks?.insert(link.value)
         streamRevision = UUID()
-        cachedStories = StoryIndex(self)
+        restoreSourceReads()
+        for (member, read) in inheritedReads ?? [:] where LinkIdentity(read.link) == link {
+            articles[member]?.isRead = false
+            articles[member]?.readAt = 0
+            inheritedReads?[member] = nil
+        }
+        rebuildStories()
     }
 
     var histories: [String: FeedHistory]?
@@ -178,6 +184,7 @@ public struct Library: Codable, Sendable {
 
     public mutating func merge(_ response: SyncResponse, now: Date = .now) {
         restoreSourceReads()
+        let origins = inheritedReads ?? [:]
         let previous = response.reset && response.epoch == epoch ? articles : [:]
         // Inheritance only applies to a copy with no direct read decision.
         for (id, _) in inheritedReads ?? [:] {
@@ -213,7 +220,7 @@ public struct Library: Codable, Sendable {
             articles[id]?.isRead = true
             articles[id]?.readAt = read.at
         }
-        if !previous.isEmpty { inheritOmittedReads(from: previous) }
+        if !previous.isEmpty { inheritOmittedReads(from: previous, origins: origins) }
         // Renaming a feed changes the subscription, not each of its articles.
         let titles = Dictionary(subscriptions.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         for (id, article) in articles {
@@ -229,7 +236,7 @@ public struct Library: Codable, Sendable {
 
     // A capped snapshot can replace every known copy with a new syndication.
     // Match against the union temporarily, without resurrecting omitted records.
-    private mutating func inheritOmittedReads(from previous: [String: Article]) {
+    private mutating func inheritOmittedReads(from previous: [String: Article], origins: [String: InheritedRead]) {
         var combined = self
         combined.articles.merge(previous) { current, _ in current }
         let index = StoryIndex(combined)
@@ -239,11 +246,14 @@ public struct Library: Codable, Sendable {
                 let prior = members.compactMap({ previous[$0] }).max(by: { $0.readAt < $1.readAt }),
                 prior.isRead, articles[prior.id] == nil
             else { continue }
+            // Never transfer a projected read back to the source that just cleared it.
+            let sourceID = origins[prior.id]?.sourceID ?? prior.id
+            guard articles[sourceID] == nil else { continue }
             for article in current {
                 articles[article.id]?.isRead = true
                 articles[article.id]?.readAt = prior.readAt
                 if inheritedReads == nil { inheritedReads = [:] }
-                inheritedReads?[article.id] = InheritedRead(sourceID: prior.id, at: prior.readAt, link: article.link)
+                inheritedReads?[article.id] = InheritedRead(sourceID: sourceID, at: prior.readAt, link: article.link)
             }
         }
     }
@@ -252,10 +262,17 @@ public struct Library: Codable, Sendable {
         restoreSourceReads()
         let index = StoryIndex(self)
         cachedStories = index
+        // Pending actions already apply to their own rows. Prefer the most recent
+        // queued decision, including an undo with a zero timestamp, for display only.
+        var pendingSource: [String: Article] = [:]
+        for action in pending where action.kind == .read || action.kind == .readCleared {
+            guard let id = action.articleId, let first = index.members[id]?.first else { continue }
+            pendingSource[first] = articles[id]
+        }
         // Project the latest explicit read decision onto newly discovered copies locally.
         // Do not enqueue synthetic edits on every sync or overwrite notes and saves.
         for (id, members) in index.members where members.first == id {
-            guard let latest = members.compactMap({ articles[$0] }).max(by: {
+            guard let latest = pendingSource[id] ?? members.compactMap({ articles[$0] }).max(by: {
                 ($0.readAt, $0.id) < ($1.readAt, $1.id)
             }) else { continue }
             for member in members {
@@ -265,18 +282,6 @@ public struct Library: Codable, Sendable {
                 sourceReads?[member] = SourceRead(isRead: original.isRead, at: original.readAt)
                 articles[member]?.isRead = latest.isRead
                 articles[member]?.readAt = latest.readAt
-            }
-        }
-        // An in-flight edit or undo takes priority, including for a newly arrived source.
-        var replayed = Set<String>()
-        for action in pending.reversed() where action.kind == .read || action.kind == .readCleared {
-            guard let id = action.articleId, let members = index.members[id],
-                replayed.insert(members[0]).inserted
-            else { continue }
-            for member in members {
-                var copy = action
-                copy.articleId = member
-                apply(copy)
             }
         }
     }

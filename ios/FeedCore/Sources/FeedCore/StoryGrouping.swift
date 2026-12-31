@@ -35,6 +35,12 @@ public struct Story: Identifiable, Sendable {
     public let sources: [Article]
     public var id: String { article.id }
 
+    // An undated source must not expire or bury a dated copy.
+    static func earliestFirst(_ a: Article, _ b: Article) -> Bool {
+        if (a.timestamp > 0) != (b.timestamp > 0) { return a.timestamp > 0 }
+        return (a.timestamp, a.id) < (b.timestamp, b.id)
+    }
+
     // Use the original publication date for expiry, but each source's own
     // eligibility (including quiet protection, favorites and backfill).
     static func isUnread(_ sources: [Article], using unread: (Article) -> Bool) -> Bool {
@@ -70,7 +76,7 @@ struct StoryIndex: Sendable {
         for group in groups.values where group.count > 1 {
             // A publisher reusing the same address makes the whole match ambiguous.
             guard Set(group.map(\.subscriptionId)).count == group.count else { continue }
-            let ids = group.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }.map(\.id)
+            let ids = group.sorted(by: Story.earliestFirst).map(\.id)
             for id in ids { members[id] = ids }
         }
     }
@@ -88,7 +94,7 @@ extension Library {
         }
         return buckets.values.map { sources in
             // A later syndication should not move the story to the top.
-            let ordered = sources.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+            let ordered = sources.sorted(by: Story.earliestFirst)
             return Story(article: ordered[0], sources: ordered)
         }
     }
