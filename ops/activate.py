@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -71,7 +72,6 @@ def switch(directory, expected, config, subscriptions):
         try:
             require(environment() == config, "Database or connection settings changed")
             require(probe(*config[1:], expected) == subscriptions, "Subscription IDs changed")
-            print("Verified reader", expected)
             return
         except (OSError, RuntimeError):
             if attempt == 29:
@@ -101,12 +101,28 @@ def activate(name):
             dest.close()
             source.close()
         print("Backup", Path(backup.name).name, "previous release", previous.name, flush=True)
+    # An SSH hangup must not strand a half-verified release. Keep recovery
+    # independent of the terminal, including when stderr is disconnected.
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt("Activation interrupted")
+
+    signals = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
+    handlers = {sig: signal.getsignal(sig) for sig in signals}
     try:
-        switch(target, new, config, subscriptions)
-    except BaseException:
-        print("Activation failed. Restoring previous release.", file=sys.stderr)
-        switch(previous, old, config, subscriptions)
-        raise
+        for sig in signals:
+            signal.signal(sig, interrupted)
+        try:
+            switch(target, new, config, subscriptions)
+        except BaseException:
+            for sig in signals:
+                signal.signal(sig, signal.SIG_IGN)
+            switch(previous, old, config, subscriptions)
+            print("Restored and verified", old, file=sys.stderr)
+            raise
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    print("Verified reader", new)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ This is an operator-triggered release for an existing systemd user service. GitH
 
 Use Linux with Python 3.11+, GNU coreutils, Git, Bash, Node 24 and npm. The existing `feedly.service` starts Node directly with `dist/server.js` from `~/.local/share/pruze/current`, a symlink into the private `releases` directory beside it. Each release directory is named for its commit and contains `build-meta.json`. Keep the parent directory private (0700). Only activate reviewed releases staged by the operator.
 
-Keep the environment file private (0600), outside Git. Use HOST=127.0.0.1, an explicit PORT, an absolute PRUZE_DB outside release directories, and a nonempty PRUZE_TOKEN. Preserve the existing proxy and refresh settings. On the first transition from Feedly, copy FEEDLY_DB and FEEDLY_TOKEN to the matching PRUZE names in that file, retaining both pairs with identical values for rollback. Do this before restarting. Never print the token. Existing browser sessions may need to sign in again because the cookie name changes.
+Keep the environment file private (0600), outside Git. Use HOST=127.0.0.1, an explicit PORT, a resolved absolute PRUZE_DB outside release directories, and a nonempty PRUZE_TOKEN. Preserve the existing proxy and refresh settings. On the first transition from Feedly, copy FEEDLY_DB and FEEDLY_TOKEN to the matching PRUZE names in that file, retaining both pairs with identical values for rollback. Do this before restarting. Never print the token. Existing browser sessions may need to sign in again because the cookie name changes.
 
 ## Release
 
@@ -21,7 +21,7 @@ Keep the environment file private (0600), outside Git. Use HOST=127.0.0.1, an ex
    python3 -B ops/rehearse.py "$previous" "$root/releases/$sha"
    ```
 
-   Staging archives committed server files, installs locked dependencies and compiles the server. It refuses to replace a release. The rehearsal uses a disposable synthetic library with refresh disabled. Expect a deliberate verification failure followed by successful rollback and exit zero.
+   Staging archives committed server files, installs locked dependencies and compiles the server. It refuses to replace a release. The rehearsal uses a disposable synthetic library with refresh disabled. Expect a deliberate verification failure and an SSH hangup simulation, each followed by successful rollback and exit zero.
 3. After successful rehearsal and cutover approval, run `python3 -B ops/activate.py "$sha"`. Record the backup name and previous release. The script locks activation, checks the running service, makes a private SQLite online backup with a consistency check, swaps the symlink atomically and restarts the unit. A brief interruption is expected. It checks the database file, settings, access controls, exact revision, reader assets and subscription IDs. Confirm the printed revision and `systemctl --user is-active feedly.service`. Check client connectivity separately when available.
 4. Keep the previous release and database backup private through the rollback window. Check disk usage and retire old backups according to the host retention policy.
 

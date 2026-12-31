@@ -1,6 +1,7 @@
 """Exercise the real server and release switch without a systemd unit or personal data."""
 import os
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -70,6 +71,21 @@ def rehearse(root, old, new):
                     raise RuntimeError("Expected verification failure")
             deploy.require(deploy.CURRENT.resolve() == old and deploy.probe(port, token, deploy.revision(old)) == ids,
                            "Rollback failed")
+
+            def disconnect(*args):
+                if deploy.CURRENT.resolve() == new:
+                    os.kill(os.getpid(), signal.SIGHUP)
+                return real_probe(*args)
+
+            with patch.object(deploy, "probe", disconnect):
+                try:
+                    deploy.activate(new.name)
+                except KeyboardInterrupt as error:
+                    deploy.require(str(error) == "Activation interrupted", "Unexpected interruption")
+                else:
+                    raise RuntimeError("Expected a hangup")
+            deploy.require(deploy.CURRENT.resolve() == old and deploy.probe(port, token, deploy.revision(old)) == ids,
+                           "Hangup rollback failed")
     finally:
         stop()
 
