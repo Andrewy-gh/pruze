@@ -296,3 +296,17 @@ private func library(_ articles: Article...) -> Library {
     #expect(url.query()?.contains("+") == false)
     #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == address)
 }
+
+@Test func todayGroupingTracksFolderMovesWithoutReplacingTheStream() {
+    var library = library(article("story"))
+    let revision = library.streamRevision
+    let folders = library.primaryFolderByFeed
+    library.perform([.read("story", true)])
+    #expect(library.primaryFolderByFeed == folders)
+    var update = response([], reset: false)
+    update.subscriptions[0] = Subscription(id: "f1", title: "f1", folder: "New", xmlUrl: "", htmlUrl: "")
+    library.merge(update)
+    #expect(library.streamRevision == revision)
+    #expect(library.primaryFolderByFeed["f1"] == "New")
+    #expect(library.primaryFolderByFeed != folders)
+}

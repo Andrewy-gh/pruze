@@ -396,6 +396,11 @@ public struct Library: Codable, Sendable {
     }
 
     /// Folders in the order the user's subscriptions list them.
+    /// Today previews each feed under its first folder, including after subscription edits.
+    public var primaryFolderByFeed: [String: String] {
+        Dictionary(subscriptions.map { ($0.id, $0.folder) }, uniquingKeysWith: { first, _ in first })
+    }
+
     public var folders: [FolderGroup] {
         var order: [String] = []
         var feeds: [String: [Subscription]] = [:]
