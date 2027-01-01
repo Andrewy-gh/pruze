@@ -17,6 +17,7 @@ public actor LibraryFile {
     private let libraryURL: URL
     private let contentFolder: URL
     private let fullTextFolder: URL
+    private let writeFullText: @Sendable (Data, URL) throws -> Void
 
     private struct CachedArticle: Codable {
         let epoch: String
@@ -25,6 +26,11 @@ public actor LibraryFile {
     }
 
     public init(folder: URL) {
+        self.init(folder: folder, writeFullText: { try $0.write(to: $1, options: .atomic) })
+    }
+
+    init(folder: URL, writeFullText: @escaping @Sendable (Data, URL) throws -> Void) {
+        self.writeFullText = writeFullText
         libraryURL = folder.appending(path: "library.json")
         contentFolder = folder.appending(path: "content")
         fullTextFolder = folder.appending(path: "full-text")
@@ -74,8 +80,21 @@ public actor LibraryFile {
         }
         if let saved = fullText(of: article, epoch: epoch), saved.extractedAt > text.extractedAt { return saved }
         let copy = CachedArticle(epoch: epoch, link: article.link, text: text)
-        try JSONEncoder().encode(copy).write(to: fullTextURL(article.id), options: .atomic)
+        try writeFullText(JSONEncoder().encode(copy), fullTextURL(article.id))
         return text
+    }
+
+    /// Reader-only fallback. Background downloads still require a successful write.
+    public func fullTextForReading(
+        _ text: FullText, of article: Article, epoch: String
+    ) throws -> (text: FullText, savedOffline: Bool) {
+        try Task.checkCancellation()
+        do {
+            return (try saveFullText(text, of: article, epoch: epoch), true)
+        } catch let error where error is CocoaError || error is POSIXError {
+            try Task.checkCancellation()
+            return (text, false)
+        }
     }
 
     public func downloadFullText(
