@@ -238,11 +238,14 @@ final class SmokeTests: XCTestCase {
 
     func testPassiveLaunchSyncAndResumeKeepArticlesUnread() {
         let app = launch(layout: "titles", "-startPage", "all", "-markOnScroll", "YES", "-demoPassiveSync")
-        let updated = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "The second draft revisited")).firstMatch
-        XCTAssertTrue(updated.waitForExistence(timeout: 10) || app.staticTexts["The second draft revisited"].exists)
+        func waitForHeadline(_ title: String) {
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10) || app.staticTexts[title].exists)
+        }
+        waitForHeadline("The second draft revisited")
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.navigationBars["All Articles"].waitForExistence(timeout: 10))
+        waitForHeadline("The second draft after resume")
 
         tab("Today", in: app).tap()
         let menu = app.navigationBars["Today"].buttons["Mark as Read"]
