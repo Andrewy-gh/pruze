@@ -6,7 +6,6 @@ struct RootView: View {
     @State private var tab = (
         UserDefaults.standard.string(forKey: SettingsKey.startPage).flatMap(StartPage.init(rawValue:)) ?? .all
     ).rawValue
-    @State private var todayVisit = 0
 
     var body: some View {
         if model.needsSetup {
@@ -17,7 +16,7 @@ struct RootView: View {
                     NavigationStack { StreamView(scope: .all).feedDestinations() }
                 }
                 Tab("Today", systemImage: "sun.max", value: StartPage.today.rawValue) {
-                    NavigationStack { TodayView(visit: todayVisit).feedDestinations() }
+                    NavigationStack { TodayView().feedDestinations() }
                 }
                 .badge(model.counts.today)
                 Tab("Feeds", systemImage: "square.stack", value: StartPage.feeds.rawValue) {
@@ -29,9 +28,6 @@ struct RootView: View {
                 Tab(value: "search", role: .search) {
                     NavigationStack { SearchView().feedDestinations() }
                 }
-            }
-            .onChange(of: tab) { _, selected in
-                if selected == StartPage.today.rawValue { todayVisit += 1 }
             }
         }
     }

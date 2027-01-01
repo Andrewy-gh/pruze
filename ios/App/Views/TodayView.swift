@@ -3,8 +3,6 @@ import SwiftUI
 
 /// The last day's articles, a few from each folder, so one busy feed can't bury the rest.
 struct TodayView: View {
-    var visit: Int
-
     private static let perFolder = 4
     /// Returning after this long starts a new visit, so the list is rebuilt.
     private static let newVisit: TimeInterval = 30 * 60
@@ -13,7 +11,8 @@ struct TodayView: View {
     @AppStorage(SettingsKey.layout) private var layout = ListLayout.magazine
     @Environment(\.scenePhase) private var scenePhase
     @State private var sections: [Section]?
-    @State private var snapshotVisit: Int?
+    @State private var snapshotRevision: UUID?
+    @State private var snapshotShorts: ShortsFilter?
     /// Unread articles when the list was built, shown or not.
     @State private var known: Set<String> = []
     @State private var newCount = 0
@@ -72,10 +71,9 @@ struct TodayView: View {
         }
         .syncStatus()
         .undoBanner()
-        .task(id: visit) { if snapshotVisit != visit { reload() } }
-        .onChange(of: model.library.cursor) {
-            if sections.isEmpty { reload() } else { newCount = Set(unread.map(\.id)).subtracting(known).count }
-        }
+        .onAppear { reconcileSnapshot() }
+        .onChange(of: model.library.cursor) { reconcileSnapshot() }
+        .onChange(of: model.library.streamRevision) { reload() }
         .onChange(of: model.library.shorts) { reload() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -90,9 +88,20 @@ struct TodayView: View {
 
     private var unread: [Article] { model.library.articles(in: .today, unreadOnly: true) }
 
+    // Returning from a tab or reader keeps the same rows, even after marking them read.
+    // Check for library resets and filter changes that happened while Today was hidden.
+    private func reconcileSnapshot() {
+        if sections?.isEmpty != false || snapshotRevision != model.library.streamRevision || snapshotShorts != model.library.shorts {
+            reload()
+        } else {
+            newCount = Set(unread.map(\.id)).subtracting(known).count
+        }
+    }
+
     private func reload() {
         sections = makeSections()
-        snapshotVisit = visit
+        snapshotRevision = model.library.streamRevision
+        snapshotShorts = model.library.shorts
         known = Set(unread.map(\.id))
         newCount = 0
     }
