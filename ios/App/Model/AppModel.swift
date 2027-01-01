@@ -115,6 +115,12 @@ final class AppModel {
     // MARK: Sync
 
     func sync() async {
+        #if DEBUG
+            if isDemo, ProcessInfo.processInfo.arguments.contains("-demoPassiveSync"), let first = article("a0") {
+                let update = DemoData.incrementalUpdate(for: first, in: library)
+                library.merge(update)
+            }
+        #endif
         guard isLoaded, !isSyncing, let client else { return }
         isSyncing = true
         defer { finishSync() }

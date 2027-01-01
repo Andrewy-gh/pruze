@@ -236,6 +236,21 @@ final class SmokeTests: XCTestCase {
         XCTAssertNotEqual(all.label, "Mark All Today as Read (28)")
     }
 
+    func testPassiveLaunchSyncAndResumeKeepArticlesUnread() {
+        let app = launch(layout: "titles", "-startPage", "all", "-markOnScroll", "YES", "-demoPassiveSync")
+        let updated = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "The second draft revisited")).firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 10) || app.staticTexts["The second draft revisited"].exists)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.navigationBars["All Articles"].waitForExistence(timeout: 10))
+
+        tab("Today", in: app).tap()
+        let menu = app.navigationBars["Today"].buttons["Mark as Read"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Mark All Today as Read (28)"].exists)
+    }
+
     func testDefaultAllIncludesTechAndFoodInChronologicalOrder() {
         let app = launch(layout: "titles", "-markOnScroll", "NO")
         let all = app.navigationBars["All Articles"]
