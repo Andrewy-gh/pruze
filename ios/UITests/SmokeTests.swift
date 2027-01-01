@@ -187,7 +187,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Mark All Today as Read (27)"].exists)
     }
 
-    func testTodayRefillsPreviewsWhenReturningFromAnotherTab() {
+    func testTodayKeepsPreviewsWhenReturningFromAnotherTab() {
         let app = launch(layout: "titles", "-startPage", "today", "-markOnScroll", "NO")
         let menu = app.navigationBars["Today"].buttons["Mark as Read"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
@@ -200,7 +200,9 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
         XCTAssertTrue(app.buttons["Mark All Today as Read (15)"].exists)
-        XCTAssertTrue(app.buttons["Mark Shown as Read (9)"].exists)
+        let shown = app.buttons["Mark Shown as Read (0)"]
+        XCTAssertTrue(shown.exists)
+        XCTAssertFalse(shown.isEnabled)
     }
 
     func testTodayPreviewsStayUnreadWhenMarkOnScrollIsEnabled() {
