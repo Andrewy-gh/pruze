@@ -25,6 +25,9 @@ struct PruzeApp: App {
             switch phase {
             case .active: Task { await model.sync() }
             case .background:
+                #if DEBUG
+                    if model.isDemo { model.demoDidBackground = true }
+                #endif
                 Task { await model.saveNow() }
                 BackgroundRefresh.schedule()
             default: break

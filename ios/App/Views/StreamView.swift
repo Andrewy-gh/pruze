@@ -18,6 +18,8 @@ struct StreamView: View {
     @State private var ids: [String]?
     @State private var streamFilter: StreamFilter = .latest
     @State private var newCount = 0
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var scrollingByHand = false
     @State private var listTop = 0.0
     @State private var confirmsClear = false
     @State private var removal: LibraryRemoval?
@@ -75,6 +77,12 @@ struct StreamView: View {
             }
         }
         .listStyle(.plain)
+        // Rows can cross listTop during layout, restoration or sync without a finger moving.
+        .onScrollPhaseChange { _, phase in
+            scrollingByHand = phase == .interacting || (scrollingByHand && phase == .decelerating)
+        }
+        .onDisappear { scrollingByHand = false }
+        .onChange(of: scenePhase) { scrollingByHand = false }
         .onGeometryChange(for: Double.self) {
             $0.frame(in: .global).minY + $0.safeAreaInsets.top
         } action: {
@@ -181,7 +189,8 @@ struct StreamView: View {
 
     /// Only the Main Feed marks articles read this way, and never Backfill.
     private func scrolledPast(_ article: Article) {
-        guard markOnScroll, streamFilter != .quiet, model.library.canMarkOnScroll(article, in: scope) else { return }
+        guard scrollingByHand, scenePhase == .active, markOnScroll, streamFilter != .quiet,
+            model.library.canMarkOnScroll(article, in: scope) else { return }
         model.setRead(true, article.id)
     }
 
